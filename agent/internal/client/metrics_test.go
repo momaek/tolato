@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
+	"math/rand"
 
 	"context"
 	"encoding/json"
@@ -124,5 +126,70 @@ func TestCompressedMetricsRoundTrip(t *testing.T) {
 	decoded, err := io.ReadAll(reader)
 	if err != nil || string(decoded) != original {
 		t.Fatalf("compression changed metrics: %v", err)
+	}
+}
+
+type staticMetrics string
+
+func (g staticMetrics) Gather(context.Context) (string, time.Time, error) {
+	return string(g), time.Now(), nil
+}
+
+// A snapshot that takes a slow link more than a moment to drain must still be
+// delivered on the same connection. With the old one-second write deadline the
+// agent hung up instead, then did the same after every reconnect.
+func TestSlowLinkDeliversMetricsWithoutReconnecting(t *testing.T) {
+	setTiming(t, time.Hour, time.Hour, time.Second, 30*time.Second)
+
+	// Random hex compresses to no less than half its size, which leaves far
+	// more than the loopback socket buffers can absorb while nobody reads.
+	random := make([]byte, 16<<20)
+	_, _ = rand.New(rand.NewSource(1)).Read(random)
+	data := hex.EncodeToString(random)
+
+	var connections atomic.Int32
+	result := make(chan error, 1)
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var msg WSMessage
+		if conn.ReadJSON(&msg) != nil {
+			return
+		}
+		first := connections.Add(1) == 1
+		raw, _ := json.Marshal(RegisterAckPayload{NodeID: "n", Secret: "s", MetricsVersion: metricsProtocolVersion})
+		if conn.WriteJSON(WSMessage{Type: "register_ack", Payload: raw}) != nil {
+			return
+		}
+		if first {
+			time.Sleep(2 * time.Second) // the link stalls with the frame in flight
+			err := conn.ReadJSON(&msg)
+			result <- err
+		}
+		for conn.ReadJSON(&msg) == nil {
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, "ws"+strings.TrimPrefix(srv.URL, "http"))
+	c.EnableNodeExporter(staticMetrics(data), time.Hour, 10*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run() }()
+	defer func() { c.Stop(); <-done }()
+
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("snapshot not delivered over the slow link: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("snapshot never arrived")
+	}
+	if n := connections.Load(); n != 1 {
+		t.Fatalf("agent connected %d times, want 1", n)
 	}
 }

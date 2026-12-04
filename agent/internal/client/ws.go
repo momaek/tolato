@@ -52,7 +52,7 @@ var (
 	heartbeatInterval = 30 * time.Second
 	pongWait          = 90 * time.Second // must be > heartbeatInterval; 3 missed pongs
 	writeWait         = 10 * time.Second
-	// Command results and file reads can be large; on a lossy long-haul link
+	// Command results, file reads and metrics can be large; on a lossy long-haul link
 	// a multi-megabyte frame can legitimately take more than writeWait.
 	bulkWriteWait = 60 * time.Second
 )

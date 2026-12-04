@@ -149,7 +149,7 @@ Conflicting metric types/HELP or flattened histogram/summary names across nodes 
 
 - One collection may run at a time, even after a timeout. Upstream collectors do not all support cancellation. A timed-out collector may remain running, but later ticks cannot create additional stuck collections. Restart the agent to recover a permanently stuck collector.
 - Snapshots are limited to 4 MiB of uncompressed text and 50,000 samples. Oversize or invalid snapshots fail visibly; they are not silently truncated. The server also caps decoded gzip size to prevent decompression bombs.
-- Transport uses gzip/base64 when this reduces payload size. Metrics have no unbounded send queue: if another WebSocket writer is busy, that snapshot is discarded. Metrics writes have a bounded deadline; as with other failed WebSocket writes, a failed write closes the socket and triggers reconnection.
+- Transport uses gzip/base64 when this reduces payload size. Metrics have no unbounded send queue: if another WebSocket writer is busy, that snapshot is discarded. Metrics writes have a 60-second deadline, the same as command results, so a slow link can finish sending a large snapshot; as with other failed WebSocket writes, a failed write closes the socket and triggers reconnection.
 - Agents negotiate metrics protocol version 1 through `register_ack`. With an older server, an opted-in agent stays connected without collecting/sending unsupported metrics. Old agents continue their existing heartbeat behavior on the new server.
 - Heartbeats, command execution, file operations, and PTY remain separate protocol messages. Metrics are read-only host collection; existing remote operation permissions are unchanged.
 
