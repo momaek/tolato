@@ -107,7 +107,7 @@ export default {
       },
       writable: {
         label: '读取并执行命令',
-        description: '包含上述权限，并可在你有权访问的节点上执行 shell 命令。',
+        description: '包含上述权限，并可在你有权访问的节点上执行 shell 命令；管理员还可以添加新节点。',
       },
     },
     approve: '授权',

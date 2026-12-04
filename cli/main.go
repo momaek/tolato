@@ -27,6 +27,9 @@ Usage:
   tolato profile remove <name> [--force]
   tolato nodes list [--status online|offline] [--json]
   tolato nodes get <node> [--json]
+  tolato nodes add [--alias <name>] [--group <group>] [--expires 24h]
+                   [--proxy <url>] [--user-data] [--json]
+                                     print the install command for a new node
   tolato commands <node> [--since <RFC3339> | --cursor <token>] [--page-size 100]
   tolato services status|restart|stop <node>
   tolato services install|upgrade <node> --binary-url <https-url> --sha256 <digest> [--config <json-file>]
@@ -58,6 +61,11 @@ Flags:
   --redact-output
               keep exec's output out of the audit log, which records only
               its length and sha256; you still see the output
+  --user-data print "nodes add" as a cloud-init script, for a cloud
+              provider's user-data field, instead of a command to paste
+  --expires   how long the token from "nodes add" can be used (default 24h;
+              0 for the server's own default, which may be forever)
+  --proxy     GitHub proxy the new node downloads through
 `
 
 func main() {

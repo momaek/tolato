@@ -121,7 +121,9 @@ docker compose pull server && docker compose up -d
 
 **Postgres 密码。** compose 和 `config.example.yaml` 里默认都是 `tolato/tolato/tolato`，保持一致。如果改了 compose 里的 `POSTGRES_PASSWORD`，记得把 `config.yaml` 里的 `database.dsn` 同步改掉 —— YAML 配置不支持读 env 变量。
 
-**安装 agent。** 在 Web UI 的 **节点** 页面点 *添加节点*，会生成一次性 token 和 `curl | sudo bash` 安装命令 —— 里面的服务器地址就是 `server.public_address`。
+**安装 agent。** 在 Web UI 的 **节点** 页面点 *添加节点*，会生成注册 token 和 `curl | sudo bash` 安装命令 —— 里面的服务器地址就是 `server.public_address`。
+
+机器还没创建时，可以用 `tolato nodes add --user-data --alias web-03` 生成同样内容的 cloud-init 脚本，填到实例的 user-data 里（AWS 和大多数云都支持），首次开机就会自动接入。需要管理员名下的读写 key；token 默认 24 小时有效，可用 `--expires` 调整。
 
 ## 本地开发
 
@@ -205,7 +207,7 @@ export TOLATO_API_KEY=tlat_...
 
 ### 脚本：直接调 HTTP API
 
-CLI 本身就是 `/api/v1` 下外部 API 的一层薄封装（列出 / 查看节点、执行命令、文件操作）。脚本可以用同样的 key 直接调用，放在 `Authorization: Bearer tlat_...` 头里；key 的权限级别和 CLI 一样生效。
+CLI 本身就是 `/api/v1` 下外部 API 的一层薄封装（列出 / 查看 / 添加节点、执行命令、文件操作）。脚本可以用同样的 key 直接调用，放在 `Authorization: Bearer tlat_...` 头里；key 的权限级别和 CLI 一样生效。
 
 ```sh
 curl -s https://tolato.example.com/api/v1/nodes \

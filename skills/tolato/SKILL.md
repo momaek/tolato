@@ -1,6 +1,6 @@
 ---
 name: tolato
-description: Inspect and operate servers managed by a Tolato instance using the `tolato` CLI. Use when the user asks about their VPS fleet, wants to check a server's status or metrics, wants to run a shell command on a remote node they manage through Tolato, or wants to upload or download a file on one.
+description: Inspect and operate servers managed by a Tolato instance using the `tolato` CLI. Use when the user asks about their VPS fleet, wants to check a server's status or metrics, wants to run a shell command on a remote node they manage through Tolato, wants to upload or download a file on one, or wants a new server (including a cloud instance being created) to join Tolato.
 ---
 
 # Tolato
@@ -208,6 +208,46 @@ tar czf - site/ | tolato cp - web-01:/tmp/site.tgz
   `0644`. Owner is whoever the agent runs as (usually root), so `chown` with
   `tolato exec` afterwards if it matters.
 - Needs the same **writable** key and operator access as `exec`.
+
+### Adding a new node
+
+`tolato nodes add` asks the server for an install command and prints it. Running
+that command on a machine installs the agent and registers the node.
+
+```bash
+tolato nodes add --alias web-03                  # a command to paste on the machine
+tolato nodes add --alias web-03 --group "AWS Tokyo" --expires 1h
+tolato nodes add --alias web-03 --proxy https://gh-proxy.org   # poor access to GitHub
+```
+
+For a machine that does not exist yet, `--user-data` prints the same install as a
+cloud-init script. Put it in the provider's user-data field and the node joins
+by itself on first boot:
+
+```bash
+(umask 077; tolato nodes add --user-data --alias web-03 --expires 1h > user-data.sh)
+aws ec2 run-instances ... --user-data file://user-data.sh
+rm user-data.sh
+tolato nodes list --status online                # web-03 shows up once it has booted
+```
+
+- **The output contains a registration token.** Anyone holding it can add
+  machines until it expires, and user-data stays readable from inside the
+  instance and in the provider's console. Redirect it to a file rather than
+  printing it into the conversation, and keep `--expires` close to how long the
+  machine needs to boot. The default is 24h; `--expires 0` uses the server's own
+  setting, which is often "never".
+- **One token per machine.** A token works more than once, but every node that
+  uses it gets the same alias, and an ambiguous name is refused later.
+- **Creating the instance is the user's decision.** It costs money and
+  `nodes add` has no part in it: confirm region, type and count before ordering.
+- **Check the `--server` address in the output** before ordering. It comes from
+  the server's `public_address`; if that is unset it can be something like
+  `0.0.0.0:8080`, which a new machine cannot reach.
+- The machine needs `bash`, `curl` and outbound access to the Tolato server. If
+  it has not appeared a few minutes after booting, the reason is in
+  `/var/log/cloud-init-output.log` on it.
+- Needs a **writable** key whose owner is an **admin**.
 
 ## What you cannot do
 

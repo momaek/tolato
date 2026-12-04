@@ -70,7 +70,7 @@ func CreateNode(deps *Deps) gin.HandlerFunc {
 		}
 
 		curlURL, serverArg := publicServerURLs(deps.Config)
-		installCmd := fmt.Sprintf("curl -fsSL %s/install.sh | sudo bash -s -- --token %s --server %s", curlURL, token.ID, serverArg)
+		installCmd, _ := installCommands(curlURL, serverArg, token.ID, "")
 
 		tokenExpiry := ""
 		if deps.Config.Security.AgentTokenExpiry > 0 {

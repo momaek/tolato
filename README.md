@@ -120,7 +120,9 @@ Schema migrations run automatically on startup.
 
 **Postgres credentials.** The defaults in compose and `config.example.yaml` match (`tolato/tolato/tolato`). If you change `POSTGRES_PASSWORD` in the compose file, update `database.dsn` in `config.yaml` to match — the YAML config does not interpolate env vars.
 
-**Agent install.** From the **Nodes** page in the web UI, click *Add Node* to generate a one-time token and the `curl | sudo bash` install command — point it at `server.public_address`.
+**Agent install.** From the **Nodes** page in the web UI, click *Add Node* to generate a registration token and the `curl | sudo bash` install command — point it at `server.public_address`.
+
+For a machine that doesn't exist yet, `tolato nodes add --user-data --alias web-03` prints the same install as a cloud-init script. Pass it as the instance's user-data (AWS and most other clouds) and the node joins on first boot. It needs a writable key owned by an admin; the token lasts 24h unless `--expires` says otherwise.
 
 ## Quick start (local dev)
 
@@ -204,7 +206,7 @@ export TOLATO_API_KEY=tlat_...
 
 ### Scripts, via the HTTP API
 
-The CLI is a thin client over the external API under `/api/v1` (list/get nodes, run a command, file operations). Scripts can call it directly with the same kind of key, sent as `Authorization: Bearer tlat_...`; the key's permission tier applies just as it does for the CLI.
+The CLI is a thin client over the external API under `/api/v1` (list/get/add nodes, run a command, file operations). Scripts can call it directly with the same kind of key, sent as `Authorization: Bearer tlat_...`; the key's permission tier applies just as it does for the CLI.
 
 ```sh
 curl -s https://tolato.example.com/api/v1/nodes \

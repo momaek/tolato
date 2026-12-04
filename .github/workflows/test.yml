@@ -45,10 +45,14 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: agent
         run: |
-          go test -c -o "$RUNNER_TEMP/attestation.test" ./internal/attestation
-          go test -c -o "$RUNNER_TEMP/services.test" ./internal/services
-          (cd internal/attestation && sudo "$RUNNER_TEMP/attestation.test" -test.v)
-          sudo "$RUNNER_TEMP/services.test" -test.v
+          # Not $RUNNER_TEMP: the socket test re-executes itself as nobody, who
+          # cannot traverse /home/runner.
+          bin=$(mktemp -d)
+          chmod 755 "$bin"
+          go test -c -o "$bin/attestation.test" ./internal/attestation
+          go test -c -o "$bin/services.test" ./internal/services
+          (cd internal/attestation && sudo "$bin/attestation.test" -test.v)
+          sudo "$bin/services.test" -test.v
 
   cli:
     runs-on: ubuntu-latest

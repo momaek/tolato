@@ -20,6 +20,8 @@ func runNodes(c *client, args []string) error {
 		return runNodesList(c, args[1:])
 	case "get", "show":
 		return runNodesGet(c, args[1:])
+	case "add":
+		return runNodesAdd(c, args[1:])
 	default:
 		return fmt.Errorf("unknown subcommand %q for `tolato nodes`", args[0])
 	}

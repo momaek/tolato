@@ -200,6 +200,7 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	v1.Use(middleware.APIKeyAuth())
 	v1.GET("/metrics", ExternalMetrics(deps))
 	v1.GET("/nodes", ExternalListNodes(deps))
+	v1.POST("/nodes", middleware.RequireAdmin(), ExternalEnrollNode(deps))
 	v1.GET("/nodes/:id", ExternalGetNode(deps))
 	v1.GET("/nodes/:id/commands", ExternalListCommands(deps))
 	v1.POST("/attestations/verify", ExternalVerifyAttestation(deps))

@@ -108,7 +108,7 @@ export default {
       },
       writable: {
         label: 'Read and run commands',
-        description: 'Everything above, plus running shell commands on nodes you can reach.',
+        description: 'Everything above, plus running shell commands on nodes you can reach and, for admins, adding new nodes.',
       },
     },
     approve: 'Authorize',
