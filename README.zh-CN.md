@@ -60,12 +60,12 @@
                                 └─────────┘
 ```
 
-- **server/** —— Gin HTTP + WebSocket、GORM / Postgres、给 CLI 用的外部 API（`/api/v1`）、权限与审计、探测 / 告警引擎、离线通知、JWT + API-key 认证。同时提供 `/skill.md`，并在 `/releases/` 下镜像 release 资源。
-- **agent/** —— 跑在被管理节点上的二进制。命令执行、文件传输、系统指标采集、ICMP / TCP / 带宽探测。通过一次性 token 注册，持久身份写入 `~/.tolato`。
+- **server/** —— Gin HTTP + WebSocket、GORM / Postgres、给 CLI 用的外部 API（`/api/v1`）、权限与审计、离线通知、JWT + API-key 认证。同时提供 `/skill.md`，并在 `/releases/` 下镜像 release 资源。
+- **agent/** —— 跑在被管理节点上的二进制。命令执行、Web 终端（PTY）、文件传输、系统指标采集、自更新。通过一次性 token 注册，持久身份写入 `~/.tolato`。
 - **cli/** —— 你的 AI 助手调用的 `tolato` 命令：`nodes`、`exec`、`cp`、`auth`、`profile`。
 - **skills/** —— 教编码助手安全使用 CLI 的 skill。
 - **web/** —— Vue 3 + Vite + shadcn-vue。上手引导、节点、Web 终端、审计日志、用户与权限、设置、可选的网页对话。
-- **docs/** —— 设计文档、循环架构、前端架构、NodeProbe、实施计划。
+- **docs/** —— 设计文档、循环架构、前端架构、实施计划。
 
 ## 部署（docker-compose）
 
@@ -123,6 +123,8 @@ docker compose pull server && docker compose up -d
 
 **安装 agent。** 在 Web UI 的 **节点** 页面点 *添加节点*，会生成注册 token 和 `curl | sudo bash` 安装命令 —— 里面的服务器地址就是 `server.public_address`。
 
+节点上已经有二进制的话（离线机器、出口受限），在安装命令后面加 `--binary /path/to/tolato-agent` 直接用它，不再下载；加 `--skip-download` 则沿用 `/usr/local/bin/tolato-agent` 里现有的那个，只重写 service 并重启。两种方式都会先跑一次二进制的 `--version`，在这台机器上跑不起来就直接退出。
+
 机器还没创建时，可以用 `tolato nodes add --user-data --alias web-03` 生成同样内容的 cloud-init 脚本，填到实例的 user-data 里（AWS 和大多数云都支持），首次开机就会自动接入。需要管理员名下的读写 key；token 默认 24 小时有效，可用 `--expires` 调整。
 
 ## 本地开发
@@ -171,12 +173,6 @@ pnpm dev
 
 Agent 会把身份信息保存到 `~/.tolato/`，后续重启靠它重连，不再需要 token。
 
-跑带宽探测时，在目标节点上另起一个文件服务：
-
-```sh
-./agent serve-testfile --port 9090 --size 10
-```
-
 ## 配置项
 
 ### Server（`server/config.yaml`）
@@ -188,7 +184,6 @@ Agent 会把身份信息保存到 `~/.tolato/`，后续重启靠它重连，不�
 | `security` | `encrypt_key`、`jwt_secret`、`agent_token_expiry` | 敏感密钥 —— **必须**替换默认值              |
 | `defaults` | `heartbeat_interval`、`command_timeout`、`max_rounds`、`context_rounds`、`output_truncate_lines` | 聊天循环 + agent 调参 |
 | `auth`     | `username`、`password`                   | 初始管理员账号（默认 `admin/admin`）              |
-| `probe`    | `enabled`、`retention_days`、`telegram`、`alert_rules` | NodeProbe 链路监控配置              |
 
 其余配置 —— 敏感命令规则、离线通知、单点登录、可选的网页对话 LLM —— 都存在数据库里，在 Web UI 的 **设置** 页面修改。
 
@@ -236,5 +231,4 @@ Web UI 里也内置了一个对话界面，能操作同样的节点，适合手�
 - [设计总览](docs/design.md)
 - [循环架构](docs/loop-architecture.md) —— 网页对话循环的 goroutine + channel 模型
 - [前端架构](docs/frontend-architecture.md)
-- [NodeProbe](docs/nodeprobe.md) —— 链路监控设计
 - [实施计划](docs/implementation-plan.md) —— 按阶段记录进度

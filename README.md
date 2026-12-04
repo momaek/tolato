@@ -59,12 +59,12 @@ Enable the embedded upstream node_exporter with `--node-exporter.enabled` on tol
                                 └─────────┘
 ```
 
-- **server/** — Gin HTTP + WebSocket, GORM/Postgres, external API (`/api/v1`) for the CLI, permissions and audit, probe/alert engine, notifications, JWT + API-key auth. Also serves `/skill.md` and mirrors release assets under `/releases/`.
-- **agent/** — Binary running on managed nodes. Command executor, file transfer, system metrics collector, ICMP/TCP/bandwidth probes. Registers via one-time token; persistent identity in `~/.tolato`.
+- **server/** — Gin HTTP + WebSocket, GORM/Postgres, external API (`/api/v1`) for the CLI, permissions and audit, notifications, JWT + API-key auth. Also serves `/skill.md` and mirrors release assets under `/releases/`.
+- **agent/** — Binary running on managed nodes. Command executor, web terminal (PTY), file transfer, system metrics collector, self-update. Registers via one-time token; persistent identity in `~/.tolato`.
 - **cli/** — The `tolato` command your AI agent drives: `nodes`, `exec`, `cp`, `auth`, `profile`.
 - **skills/** — The skill that teaches a coding agent how to use the CLI safely.
 - **web/** — Vue 3 + Vite + shadcn-vue. Onboarding, nodes, web terminal, audit log, users and permissions, settings, optional web chat.
-- **docs/** — Design, loop architecture, frontend architecture, nodeprobe, implementation plan.
+- **docs/** — Design, loop architecture, frontend architecture, implementation plan.
 
 ## Deploy (docker-compose)
 
@@ -122,6 +122,8 @@ Schema migrations run automatically on startup.
 
 **Agent install.** From the **Nodes** page in the web UI, click *Add Node* to generate a registration token and the `curl | sudo bash` install command — point it at `server.public_address`.
 
+Append `--binary /path/to/tolato-agent` to that command to install a binary you already copied to the node instead of downloading one (offline hosts, locked-down egress), or `--skip-download` to keep the agent already at `/usr/local/bin/tolato-agent` and only rewrite and restart the service. Either way the script runs the binary's `--version` first and stops if it won't run on that machine.
+
 For a machine that doesn't exist yet, `tolato nodes add --user-data --alias web-03` prints the same install as a cloud-init script. Pass it as the instance's user-data (AWS and most other clouds) and the node joins on first boot. It needs a writable key owned by an admin; the token lasts 24h unless `--expires` says otherwise.
 
 ## Quick start (local dev)
@@ -170,12 +172,6 @@ Generate a registration token from the **Nodes** page in the web UI, then on the
 
 The agent saves its identity to `~/.tolato/` and reconnects using that on subsequent runs — no token needed.
 
-For bandwidth probing, run a file server on the target node:
-
-```sh
-./agent serve-testfile --port 9090 --size 10
-```
-
 ## Configuration
 
 ### Server (`server/config.yaml`)
@@ -187,7 +183,6 @@ For bandwidth probing, run a file server on the target node:
 | `security` | `encrypt_key`, `jwt_secret`, `agent_token_expiry` | Secrets — **must** override defaults     |
 | `defaults` | `heartbeat_interval`, `command_timeout`, `max_rounds`, `context_rounds`, `output_truncate_lines` | Chat loop + agent tuning |
 | `auth`     | `username`, `password`                   | Bootstrap admin (default: `admin/admin`)        |
-| `probe`    | `enabled`, `retention_days`, `telegram`, `alert_rules` | NodeProbe link monitoring            |
 
 Everything else — sensitive-command rules, offline notifications, SSO, and the optional web-chat LLM — lives in the database and is edited on the **Settings** page.
 
@@ -235,5 +230,4 @@ The web UI also has a built-in chat that drives the same nodes, for when you're 
 - [Design overview](docs/design.md)
 - [Loop architecture](docs/loop-architecture.md) — web chat loop goroutine + channel model
 - [Frontend architecture](docs/frontend-architecture.md)
-- [NodeProbe](docs/nodeprobe.md) — link monitoring design
 - [Implementation plan](docs/implementation-plan.md) — phase-by-phase status
