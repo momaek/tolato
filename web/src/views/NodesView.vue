@@ -35,6 +35,7 @@ import { useNodesStore } from '@/stores/nodes'
 import type { CreateNodeResponse, NodeListItem, GroupItem } from '@/types/api'
 import { getNodeGroups } from '@/services/api'
 import { useAppStore } from '@/stores/app'
+import { DEFAULT_DOWNLOAD_PROXY, normalizeDownloadProxy, withDownloadProxy } from '@/lib/installCommand'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -177,9 +178,21 @@ async function handleAddNode() {
   }
 }
 
+// Optional GitHub proxy for the install script and agent, for servers that can't reach
+// GitHub (or this server's own mirror) at a usable speed.
+const useProxy = ref(false)
+const proxyInput = ref('')
+const proxyUrl = computed(() => normalizeDownloadProxy(proxyInput.value))
+const proxyInvalid = computed(() => useProxy.value && !proxyUrl.value)
+
+const installCmd = computed(() => {
+  const cmd = createdNode.value?.install_cmd ?? ''
+  return useProxy.value && proxyUrl.value ? withDownloadProxy(cmd, proxyUrl.value) : cmd
+})
+
 async function copyInstallCmd() {
-  if (!createdNode.value) return
-  await navigator.clipboard.writeText(createdNode.value.install_cmd)
+  if (!installCmd.value || proxyInvalid.value) return
+  await navigator.clipboard.writeText(installCmd.value)
   copied.value = true
   setTimeout(() => {
     copied.value = false
@@ -190,6 +203,8 @@ function resetDialog() {
   nodeAlias.value = ''
   createdNode.value = null
   copied.value = false
+  useProxy.value = false
+  proxyInput.value = ''
 }
 
 function formatPercent(val?: number) {
@@ -328,16 +343,39 @@ async function handleDeleteNode(id: string) {
                 class="relative rounded-lg p-3 font-mono text-sm"
                 style="background-color: var(--secondary)"
               >
-                <code class="block whitespace-pre-wrap break-all">{{ createdNode.install_cmd }}</code>
+                <code class="block whitespace-pre-wrap break-all">{{ installCmd }}</code>
                 <Button
                   variant="ghost"
                   size="icon"
                   class="absolute right-2 top-2 h-7 w-7"
+                  :disabled="proxyInvalid"
                   @click="copyInstallCmd"
                 >
                   <Check v-if="copied" class="h-4 w-4" style="color: var(--color-success-foreground)" />
                   <Copy v-else class="h-4 w-4" />
                 </Button>
+              </div>
+              <div class="space-y-2">
+                <label class="flex w-fit cursor-pointer items-center gap-2 text-sm">
+                  <input v-model="useProxy" type="checkbox" />
+                  {{ $t('nodes.useDownloadProxy') }}
+                </label>
+                <template v-if="useProxy">
+                  <Input
+                    v-model="proxyInput"
+                    :placeholder="DEFAULT_DOWNLOAD_PROXY"
+                    :aria-label="$t('nodes.downloadProxyAddress')"
+                    :aria-invalid="proxyInvalid"
+                  />
+                  <p
+                    class="text-xs"
+                    :style="{ color: proxyInvalid ? 'var(--destructive)' : 'var(--muted-foreground)' }"
+                  >
+                    {{ proxyInvalid
+                      ? $t('nodes.downloadProxyInvalid')
+                      : $t('nodes.downloadProxyHelp', { proxy: DEFAULT_DOWNLOAD_PROXY }) }}
+                  </p>
+                </template>
               </div>
               <p class="text-xs" style="color: var(--muted-foreground)">
                 {{ createdNode.token_expiry
