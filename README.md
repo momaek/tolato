@@ -122,6 +122,8 @@ Schema migrations run automatically on startup.
 
 **Agent install.** From the **Nodes** page in the web UI, click *Add Node* to generate a registration token and the `curl | sudo bash` install command — point it at `server.public_address`.
 
+Append `--binary /path/to/tolato-agent` to that command to install a binary you already copied to the node instead of downloading one (offline hosts, locked-down egress), or `--skip-download` to keep the agent already at `/usr/local/bin/tolato-agent` and only rewrite and restart the service. Either way the script runs the binary's `--version` first and stops if it won't run on that machine.
+
 For a machine that doesn't exist yet, `tolato nodes add --user-data --alias web-03` prints the same install as a cloud-init script. Pass it as the instance's user-data (AWS and most other clouds) and the node joins on first boot. It needs a writable key owned by an admin; the token lasts 24h unless `--expires` says otherwise.
 
 ## Quick start (local dev)

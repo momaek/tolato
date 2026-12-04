@@ -123,6 +123,8 @@ docker compose pull server && docker compose up -d
 
 **安装 agent。** 在 Web UI 的 **节点** 页面点 *添加节点*，会生成注册 token 和 `curl | sudo bash` 安装命令 —— 里面的服务器地址就是 `server.public_address`。
 
+节点上已经有二进制的话（离线机器、出口受限），在安装命令后面加 `--binary /path/to/tolato-agent` 直接用它，不再下载；加 `--skip-download` 则沿用 `/usr/local/bin/tolato-agent` 里现有的那个，只重写 service 并重启。两种方式都会先跑一次二进制的 `--version`，在这台机器上跑不起来就直接退出。
+
 机器还没创建时，可以用 `tolato nodes add --user-data --alias web-03` 生成同样内容的 cloud-init 脚本，填到实例的 user-data 里（AWS 和大多数云都支持），首次开机就会自动接入。需要管理员名下的读写 key；token 默认 24 小时有效，可用 `--expires` 调整。
 
 ## 本地开发
