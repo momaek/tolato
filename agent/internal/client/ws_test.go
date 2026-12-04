@@ -165,3 +165,53 @@ func TestWriteTimeoutDropsConnection(t *testing.T) {
 	}
 	waitRegistered(t, registered, 2, 4*time.Second)
 }
+
+// setBackoff overrides the reconnect knobs for one test and restores them after.
+func setBackoff(t *testing.T, initial, max, stable time.Duration) {
+	t.Helper()
+	oi, om, os := initialBackoff, maxBackoff, stableAfter
+	initialBackoff, maxBackoff, stableAfter = initial, max, stable
+	t.Cleanup(func() { initialBackoff, maxBackoff, stableAfter = oi, om, os })
+}
+
+// runClient runs c until the test ends, and waits for Run to return so it
+// can't still be reading the timing knobs while they are being restored.
+func runClient(t *testing.T, c *Client) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run() }()
+	t.Cleanup(func() { c.Stop(); <-done })
+}
+
+// The backoff used to only ever grow, so after a handful of disconnects over
+// an agent's lifetime every reconnect took the full maxBackoff.
+func TestBackoffResetsAfterStableConnection(t *testing.T) {
+	setBackoff(t, 50*time.Millisecond, time.Minute, 10*time.Millisecond)
+	wsURL, registered := fakeServer(t, func(conn *websocket.Conn, n int) {
+		// Outlives stableAfter by enough that a busy machine handling the ack
+		// late doesn't make the connection look short-lived.
+		time.Sleep(200 * time.Millisecond)
+		conn.Close()
+	})
+	runClient(t, newTestClient(t, wsURL))
+
+	// With resets this takes about 2.5s; without, the delays alone add up to
+	// 50ms * (2^9 - 1) = 25.5s.
+	waitRegistered(t, registered, 10, 15*time.Second)
+}
+
+// A connection that is acked and then dropped right away must keep backing off.
+func TestBackoffGrowsWhenConnectionsAreShortLived(t *testing.T) {
+	setBackoff(t, 50*time.Millisecond, time.Minute, time.Hour)
+	wsURL, registered := fakeServer(t, func(conn *websocket.Conn, n int) {
+		conn.Close()
+	})
+	runClient(t, newTestClient(t, wsURL))
+
+	waitRegistered(t, registered, 1, 10*time.Second)
+	time.Sleep(time.Second)
+	// Dials land at 0, 50, 150, 350, 750, 1550ms...; resetting would allow ~20.
+	if n := atomic.LoadInt32(registered); n > 6 {
+		t.Fatalf("expected growing delays between short-lived connections, got %d connections in 1s", n)
+	}
+}

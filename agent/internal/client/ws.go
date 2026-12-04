@@ -33,9 +33,16 @@ import (
 // (It's a var, not a const, precisely so -X can override it.) Unset = dev build.
 var Version = "dev"
 
-const (
+// Reconnect tuning. These are vars (not consts) only so tests can shrink them.
+//
+// The delay doubles after every attempt and starts over once a connection has
+// stayed registered for stableAfter. Merely being acked is not enough: a
+// server that accepts and then drops us, or two agents sharing one identity
+// and displacing each other, would otherwise reconnect at full speed forever.
+var (
 	initialBackoff = 1 * time.Second
 	maxBackoff     = 60 * time.Second
+	stableAfter    = 60 * time.Second
 )
 
 // Liveness tuning. These are vars (not consts) only so tests can shrink them.
@@ -168,6 +175,10 @@ type Client struct {
 	conn   *websocket.Conn
 	connMu sync.Mutex // protects conn writes
 
+	// When the current (or last) connection got its register_ack; zero if it
+	// never did. Only touched from the Run goroutine.
+	ackedAt time.Time
+
 	ptyMu       sync.Mutex
 	ptySessions map[string]*terminal.Session // streamID -> session
 
@@ -209,6 +220,9 @@ func (c *Client) Run() {
 		if err != nil {
 			log.Printf("[ws] connection error: %v", err)
 		}
+		if !c.ackedAt.IsZero() && time.Since(c.ackedAt) >= stableAfter {
+			backoff = initialBackoff
+		}
 
 		// Check if we are shutting down
 		select {
@@ -245,6 +259,8 @@ func (c *Client) Stop() {
 
 // connectAndServe dials the server, registers, and runs read/heartbeat loops.
 func (c *Client) connectAndServe() error {
+	c.ackedAt = time.Time{}
+
 	wsURL, err := c.buildURL()
 	if err != nil {
 		return fmt.Errorf("build URL: %w", err)
@@ -455,6 +471,7 @@ func (c *Client) handleRegisterAck(msg WSMessage) {
 		log.Printf("[ws] failed to parse register_ack: %v", err)
 		return
 	}
+	c.ackedAt = time.Now()
 
 	sysInfo := c.collector.GetSystemInfo()
 	c.ident = &identity.Identity{
