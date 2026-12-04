@@ -82,7 +82,11 @@ func (c *Client) metricsLoop(ctx context.Context, conn *websocket.Conn, ready <-
 		// if the writer is busy, discard this snapshot and try the next interval.
 		if c.connMu.TryLock() {
 			if ctx.Err() == nil && c.conn == conn {
-				_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+				// A failed write costs the whole connection, so allow as long as
+				// for any other large frame: a snapshot from a big host is
+				// 50-100 KB, which a lossy long-haul link needs seconds to send,
+				// above all right after connecting.
+				_ = conn.SetWriteDeadline(time.Now().Add(bulkWriteWait))
 				if err := conn.WriteJSON(msg); err != nil {
 					log.Printf("[node_exporter] send failed: %v", err)
 					_ = conn.Close()
