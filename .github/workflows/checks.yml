@@ -1,12 +1,14 @@
 name: checks
 
-# Rules that used to live only in prose (docs/, CLAUDE.md) and are now enforced:
-#   - route access policy (server/internal/handler/route_policy_test.go)
+# Rules that used to live only in prose and are now enforced. test.yml runs the
+# server and agent suites, which include the route access policy
+# (server/internal/handler/route_policy_test.go) and the ping/pong timing tests.
+# This workflow covers what test.yml does not:
 #   - skills/tolato/SKILL.md matches the CLI it documents (cli/skill_contract_test.go)
+#   - Markdown links and `path/to/file.go` references resolve (scripts/check-doc-refs.py)
 #   - en / zh-CN locale parity and no undefined t('…') keys (web/scripts/check-i18n.mjs)
-#   - web type-checks and builds
+#   - the web UI type-checks and builds
 #   - Go files touched by a PR are gofmt'd
-#   - server and cli test suites compile and pass (DB-backed tests skip without a DSN)
 
 on:
   pull_request:
@@ -18,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  go:
+  repo:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +29,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
-          cache-dependency-path: '**/go.sum'
+          cache-dependency-path: cli/go.sum
       - name: gofmt (changed files)
         if: github.event_name == 'pull_request'
         run: |
@@ -35,10 +37,10 @@ jobs:
           [ -z "$files" ] && exit 0
           bad=$(gofmt -l $files)
           [ -z "$bad" ] || { echo "not gofmt'd:"; echo "$bad"; exit 1; }
-      - run: go test ./...
+      - run: python3 scripts/check-doc-refs.py
+      # test.yml only runs the CLI suite when cli/** changes; SKILL.md edits need this too.
+      - run: go test -run Skill .
         working-directory: cli
-      - run: go test ./...
-        working-directory: server
 
   web:
     runs-on: ubuntu-latest

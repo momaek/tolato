@@ -41,7 +41,7 @@ import (
 // connection open forever. See momaek/tolato#15.
 var (
 	agentPingPeriod = 30 * time.Second
-	agentPongWait   = 90 * time.Second // must be > agentPingPeriod
+	agentPongWait   = 90 * time.Second // ≥ 2× agentPingPeriod, see timing_test.go
 	agentWriteWait  = 10 * time.Second
 )
 

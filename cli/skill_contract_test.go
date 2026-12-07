@@ -58,9 +58,17 @@ func hasSubcommands(set map[string]bool, top string) bool {
 
 func TestSkillFlagsExist(t *testing.T) {
 	skill := readSkill(t)
-	for _, m := range regexp.MustCompile(`(?:^|[\s\x60(\[])(--[a-z][a-z-]+)`).FindAllStringSubmatch(skill, -1) {
-		if !strings.Contains(usage, m[1]) {
-			t.Errorf("SKILL.md mentions flag %s, which the CLI usage does not document", m[1])
+	// Only flags on a `tolato …` command line belong to this CLI; the skill also
+	// documents tolato-agent flags (--server, --attestation.socket, …).
+	cmd := regexp.MustCompile(`\btolato [a-z].*`)
+	flag := regexp.MustCompile(`(?:^|\s)(--[a-z][a-z-]+)`)
+	for _, line := range strings.Split(skill, "\n") {
+		for _, c := range cmd.FindAllString(line, -1) {
+			for _, m := range flag.FindAllStringSubmatch(c, -1) {
+				if !strings.Contains(usage, m[1]) {
+					t.Errorf("SKILL.md runs `%s`, but the CLI usage does not document %s", strings.TrimSpace(c), m[1])
+				}
+			}
 		}
 	}
 }

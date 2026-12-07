@@ -46,6 +46,7 @@ var adminOnlyPrefixes = []string{
 
 type route struct {
 	group, method, path, handler string
+	adminMW                      bool // middleware.RequireAdmin() is in the handler chain
 }
 
 func (r route) key() string { return r.method + " " + r.path }
@@ -101,7 +102,15 @@ func parseRoutes(t *testing.T) []route {
 				h = id.Name
 			}
 		}
-		routes = append(routes, route{recv.Name, sel.Sel.Name, prefix + p, h})
+		adminMW := false
+		for _, a := range call.Args[1 : len(call.Args)-1] {
+			if c, ok := a.(*ast.CallExpr); ok {
+				if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "RequireAdmin" {
+					adminMW = true
+				}
+			}
+		}
+		routes = append(routes, route{recv.Name, sel.Sel.Name, prefix + p, h, adminMW})
 		return true
 	})
 	if len(routes) < 20 {
@@ -138,20 +147,37 @@ func TestRoutePolicy_ConfigurationIsAdminOnly(t *testing.T) {
 }
 
 // API keys (and therefore the CLI) never edit node attributes; that capability
-// exists only in a web UI session. The only v1 write besides execute/files is a
-// key revoking itself.
+// exists only in a web UI session. Every other API-key write is listed here, so
+// adding one is a deliberate decision.
+var apiKeyWrites = map[string]string{
+	"POST /api/v1/nodes/:id/execute":           "run a command (operator; readonly keys refused)",
+	"POST /api/v1/nodes/:id/files":             "upload/download (operator)",
+	"POST /api/v1/nodes/:id/services/:service": "patato-node service changes (operator, writable key)",
+	"POST /api/v1/attestations/verify":         "verifies a proof; stores nothing",
+	"POST /api/v1/nodes":                       "enroll a new node; admin-owned keys only",
+	"DELETE /api/v1/auth/key":                  "a key revoking itself (tolato auth logout)",
+}
+
+// API-key writes that additionally require the key's owner to be an admin.
+var apiKeyAdminWrites = map[string]bool{"POST /api/v1/nodes": true}
+
 func TestRoutePolicy_APIKeysCannotEditNodes(t *testing.T) {
-	allowedWrites := map[string]bool{
-		"POST /api/v1/nodes/:id/execute": true,
-		"POST /api/v1/nodes/:id/files":   true,
-		"DELETE /api/v1/auth/key":        true,
-	}
+	seen := map[string]bool{}
 	for _, r := range parseRoutes(t) {
 		if r.group != "v1" || r.method == "GET" {
 			continue
 		}
-		if !allowedWrites[r.key()] {
-			t.Errorf("%s: API-key routes may not write anything but execute/files/self-revoke; node attribute edits stay in the web UI", r.key())
+		seen[r.key()] = true
+		if _, ok := apiKeyWrites[r.key()]; !ok {
+			t.Errorf("%s: unlisted API-key write; node attribute edits stay in the web UI. If this is intended, add it to apiKeyWrites with a reason", r.key())
+		}
+		if apiKeyAdminWrites[r.key()] && !r.adminMW {
+			t.Errorf("%s must be registered with middleware.RequireAdmin()", r.key())
+		}
+	}
+	for k := range apiKeyWrites {
+		if !seen[k] {
+			t.Errorf("apiKeyWrites lists %s but router.go no longer registers it; remove it", k)
 		}
 	}
 }
