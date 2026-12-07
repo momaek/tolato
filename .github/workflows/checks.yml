@@ -6,6 +6,7 @@ name: checks
 #   - en / zh-CN locale parity and no undefined t('…') keys (web/scripts/check-i18n.mjs)
 #   - web type-checks and builds
 #   - Go files touched by a PR are gofmt'd
+#   - server and cli test suites compile and pass (DB-backed tests skip without a DSN)
 
 on:
   pull_request:
@@ -36,7 +37,7 @@ jobs:
           [ -z "$bad" ] || { echo "not gofmt'd:"; echo "$bad"; exit 1; }
       - run: go test ./...
         working-directory: cli
-      - run: go test -run RoutePolicy ./internal/handler
+      - run: go test ./...
         working-directory: server
 
   web:
