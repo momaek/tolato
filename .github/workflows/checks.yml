@@ -1,0 +1,57 @@
+name: checks
+
+# Rules that used to live only in prose (docs/, CLAUDE.md) and are now enforced:
+#   - route access policy (server/internal/handler/route_policy_test.go)
+#   - skills/tolato/SKILL.md matches the CLI it documents (cli/skill_contract_test.go)
+#   - en / zh-CN locale parity and no undefined t('…') keys (web/scripts/check-i18n.mjs)
+#   - web type-checks and builds
+#   - Go files touched by a PR are gofmt'd
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache-dependency-path: '**/go.sum'
+      - name: gofmt (changed files)
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD" -- '*.go')
+          [ -z "$files" ] && exit 0
+          bad=$(gofmt -l $files)
+          [ -z "$bad" ] || { echo "not gofmt'd:"; echo "$bad"; exit 1; }
+      - run: go test ./...
+        working-directory: cli
+      - run: go test -run RoutePolicy ./internal/handler
+        working-directory: server
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint:i18n
+      - run: pnpm build
