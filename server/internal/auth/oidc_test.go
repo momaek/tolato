@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"testing"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
@@ -126,7 +127,7 @@ func TestPreferredUsername(t *testing.T) {
 }
 
 func TestVerifyOIDCConfigRequiresIssuer(t *testing.T) {
-	if _, err := VerifyOIDCConfig(t.Context(), model.OIDCSettings{}, ""); err == nil {
+	if _, err := VerifyOIDCConfig(context.Background(), model.OIDCSettings{}, ""); err == nil {
 		t.Error("VerifyOIDCConfig accepted an empty issuer")
 	}
 }
@@ -145,7 +146,7 @@ func TestOIDCManagerRejectsIncompleteConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := m.Get(t.Context(), tt.s, "https://app/callback"); err != ErrOIDCDisabled {
+			if _, err := m.Get(context.Background(), tt.s, "https://app/callback"); err != ErrOIDCDisabled {
 				t.Errorf("Get() error = %v, want ErrOIDCDisabled", err)
 			}
 		})
