@@ -125,6 +125,10 @@ docker compose pull server && docker compose up -d
 
 节点上已经有二进制的话（离线机器、出口受限），在安装命令后面加 `--binary /path/to/tolato-agent` 直接用它，不再下载；加 `--skip-download` 则沿用 `/usr/local/bin/tolato-agent` 里现有的那个，只重写 service 并重启。两种方式都会先跑一次二进制的 `--version`，在这台机器上跑不起来就直接退出。
 
+**升级顺序。** 先升级服务端，再升级 agent。新版 agent 用 `Authorization` 头认证，不再把凭据放在 URL query 里，旧版服务端会拒绝它。反过来没有问题：新版服务端仍接受旧 agent，并在日志里记下哪些节点还在用旧方式。
+
+**轮换节点密钥。** 如果某个 agent 的凭据可能已经泄露（旧版 agent 会把它写进自己的日志），先更新 agent，再由管理员在节点详情页点 *轮换密钥*。旧密钥要等 agent 用新密钥重新连上之后才失效，所以轮换失败或中断都不会让节点失联。新密钥会发给当前以该节点身份连接的一方；如果泄露的密钥可能正被别人使用，请删除节点并重新注册这台机器。
+
 机器还没创建时，可以用 `tolato nodes add --user-data --alias web-03` 生成同样内容的 cloud-init 脚本，填到实例的 user-data 里（AWS 和大多数云都支持），首次开机就会自动接入。需要管理员名下的读写 key；token 默认 24 小时有效，可用 `--expires` 调整。
 
 ## 本地开发

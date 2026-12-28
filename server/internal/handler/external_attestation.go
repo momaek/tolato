@@ -38,7 +38,14 @@ func ExternalVerifyAttestation(deps *Deps) gin.HandlerFunc {
 			notFound(c, "node not found")
 			return
 		}
-		verified, err := attestation.Verify(req.Token, n.AgentSecret, req.Audience, req.Nonce, time.Now())
+		now := time.Now()
+		verified, err := attestation.Verify(req.Token, n.AgentSecret, req.Audience, req.Nonce, now)
+		if err != nil {
+			// Mid-rotation the agent signs with the new secret as soon as it has
+			// saved it, shortly before reconnecting makes it the current one.
+			// Verify refuses an empty secret, i.e. when no rotation is in flight.
+			verified, err = attestation.Verify(req.Token, store.PendingSecret(n, now), req.Audience, req.Nonce, now)
+		}
 		if err != nil {
 			badRequest(c, "invalid or expired attestation")
 			return

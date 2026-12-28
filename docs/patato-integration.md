@@ -124,7 +124,8 @@ Success returns `{"valid":true,"claims":{"node_id":"…","audience":"patato",
 "nonce":"…","issued_at":1793448000,"expires_at":1793448060}}`. Times are Unix
 seconds. Invalid, expired, tampered, wrong-audience or wrong-nonce proofs return
 400. Invisible or deleted nodes return 404. The verification key needs viewer
-access to the proven node. Rotating the agent secret invalidates prior proofs;
+access to the proven node. Rotating the agent secret invalidates prior proofs
+once the agent has reconnected with the new one, so retry with a fresh proof;
 offline agents may still prove their persisted identity during the token's TTL.
 
 **Enrollment belongs to Patato:** it must compare the verified node ID to the

@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/momaek/tolato/server/internal/model"
+	"github.com/momaek/tolato/server/internal/redact"
 	"github.com/momaek/tolato/server/internal/settings"
 	"github.com/momaek/tolato/server/internal/store"
 )
@@ -163,10 +165,31 @@ func enabledChannels(cfg model.NotifySettings) []model.NotifyChannel {
 	return out
 }
 
-// sendChannel renders and delivers one channel. For two-step channels it fetches
+// sendChannel delivers one channel. Its errors are logged and shown in the
+// settings page, so they come back without the credentials that webhook URLs
+// and provider responses are full of.
+func (d *Dispatcher) sendChannel(ctx context.Context, cfg model.NotifySettings, ch model.NotifyChannel, ev Event) error {
+	if err := d.deliver(ctx, cfg, ch, ev); err != nil {
+		return errors.New(redact.Error(err, sensitiveValues(ch.Params)...))
+	}
+	return nil
+}
+
+// sensitiveValues returns the param values that hold credentials.
+func sensitiveValues(params map[string]string) []string {
+	var out []string
+	for k, v := range params {
+		if redact.SensitiveKey(k) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// deliver renders and delivers one channel. For two-step channels it fetches
 // a token first and, if the response signals the token is stale, refreshes it
 // and retries once.
-func (d *Dispatcher) sendChannel(ctx context.Context, cfg model.NotifySettings, ch model.NotifyChannel, ev Event) error {
+func (d *Dispatcher) deliver(ctx context.Context, cfg model.NotifySettings, ch model.NotifyChannel, ev Event) error {
 	spec := resolveSpec(ch)
 	if spec.URL == "" {
 		return fmt.Errorf("no URL (preset %q + webhook override)", ch.Preset)
@@ -180,6 +203,7 @@ func (d *Dispatcher) sendChannel(ctx context.Context, cfg model.NotifySettings, 
 		}
 	}
 
+	secrets := sensitiveValues(ch.Params)
 	for attempt := 0; attempt < 2; attempt++ {
 		token := ""
 		if ts != nil {
@@ -188,6 +212,10 @@ func (d *Dispatcher) sendChannel(ctx context.Context, cfg model.NotifySettings, 
 				return fmt.Errorf("token: %w", err)
 			}
 		}
+
+		// Redact before truncating, which could cut a secret into something
+		// no longer recognizable as one.
+		quote := func(body []byte) string { return trunc([]byte(redact.Text(string(body), append(secrets, token)...))) }
 
 		status, body, err := d.doSend(ctx, spec, ch.Params, ev, token)
 		if err != nil {
@@ -204,12 +232,12 @@ func (d *Dispatcher) sendChannel(ctx context.Context, cfg model.NotifySettings, 
 			if matchJSON(body, spec.SuccessCheck) {
 				return nil
 			}
-			return fmt.Errorf("success check failed (status %d): %s", status, trunc(body))
+			return fmt.Errorf("success check failed (status %d): %s", status, quote(body))
 		}
 		if status/100 == 2 {
 			return nil
 		}
-		return fmt.Errorf("HTTP %d: %s", status, trunc(body))
+		return fmt.Errorf("HTTP %d: %s", status, quote(body))
 	}
 	return fmt.Errorf("failed after token refresh")
 }

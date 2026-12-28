@@ -321,6 +321,21 @@ export async function updateNodeAgent(id: string): Promise<UpdateAgentResponse> 
   return res.data
 }
 
+export interface RotateNodeSecretResponse {
+  // "pending": the agent has not come back with the new secret yet.
+  status: 'rotated' | 'pending'
+  rotation_id: string
+  expires_at?: string
+}
+
+export async function rotateNodeSecret(id: string): Promise<RotateNodeSecretResponse> {
+  // The server waits for the agent to save the secret and reconnect with it.
+  const res = await api.post<RotateNodeSecretResponse>(`/nodes/${id}/rotate-secret`, null, {
+    timeout: 60 * 1000,
+  })
+  return res.data
+}
+
 // --- Settings ---
 
 export async function getLLMSettings(): Promise<LLMSettings> {

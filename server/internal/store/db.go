@@ -3,6 +3,9 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+	"os"
+	"time"
 
 	"github.com/momaek/tolato/server/internal/model"
 	"gorm.io/driver/postgres"
@@ -13,10 +16,23 @@ import (
 // DB is the global database instance.
 var DB *gorm.DB
 
+// newLogger is gorm's default logger, except that it prints statements with
+// their placeholders. The default interpolates the arguments, so a slow query,
+// a failed insert or a mere "record not found" would log node secrets and
+// registration tokens.
+func newLogger(w logger.Writer) logger.Interface {
+	return logger.New(w, logger.Config{
+		SlowThreshold:        200 * time.Millisecond,
+		LogLevel:             logger.Warn,
+		Colorful:             true,
+		ParameterizedQueries: true,
+	})
+}
+
 // InitDB initializes the database connection and runs migrations.
 func InitDB(dsn string) error {
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		Logger: newLogger(log.New(os.Stdout, "\r\n", log.LstdFlags)),
 	})
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -81,20 +97,20 @@ func dropRemovedProbeSchema(db *gorm.DB) error {
 
 func initDefaultSettings() {
 	defaults := map[string]any{
-		"llm.api_base_url":           "",
-		"llm.api_key":                "",
-		"llm.default_model":          "",
-		"llm.max_rounds":             20,
-		"llm.temperature":            0.7,
-		"security.confirm_enabled":   true,
+		"llm.api_base_url":            "",
+		"llm.api_key":                 "",
+		"llm.default_model":           "",
+		"llm.max_rounds":              20,
+		"llm.temperature":             0.7,
+		"security.confirm_enabled":    true,
 		"security.sensitive_keywords": []string{"rm -rf", "reboot", "shutdown", "mkfs", "dd if=", ":(){ :|:& };:"},
 		"security.command_blacklist":  []string{},
-		"agent.heartbeat_interval":   30,
-		"agent.command_timeout":      60,
-		"agent.output_max_lines":     10000,
-		"chat.context_rounds":        20,
-		"chat.output_truncate_lines": 100,
-		"chat.custom_system_prompt":  "",
+		"agent.heartbeat_interval":    30,
+		"agent.command_timeout":       60,
+		"agent.output_max_lines":      10000,
+		"chat.context_rounds":         20,
+		"chat.output_truncate_lines":  100,
+		"chat.custom_system_prompt":   "",
 	}
 
 	for key, val := range defaults {

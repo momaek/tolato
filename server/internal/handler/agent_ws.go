@@ -2,13 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/momaek/tolato/server/internal/geoip"
 	"github.com/momaek/tolato/server/internal/model"
@@ -60,16 +61,52 @@ var agentUpgrader = websocket.Upgrader{
 	},
 }
 
+// headerAgentNodeID names the node a connecting agent claims to be. Its
+// presence is what makes the bearer credential a node secret rather than a
+// registration token.
+const headerAgentNodeID = "X-Agent-Node-ID"
+
+// agentCredentials is what a connecting agent presents: a registration token,
+// or a node id and that node's secret.
+type agentCredentials struct {
+	token  string
+	nodeID string
+	secret string
+	legacy bool // taken from the URL query
+}
+
+// readAgentCredentials prefers the Authorization header, which reverse proxies
+// know to keep out of their access logs. Agents that predate it put everything
+// in the URL query; they are still let in so that they can be updated.
+//
+// A request that carries a bearer credential is judged on that alone and never
+// falls back to its query. Other Authorization schemes are not ours (a proxy's
+// basic auth, say) and are ignored.
+func readAgentCredentials(r *http.Request) agentCredentials {
+	scheme, value, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if strings.EqualFold(scheme, "Bearer") {
+		value = strings.TrimSpace(value)
+		if nodeID := r.Header.Get(headerAgentNodeID); nodeID != "" {
+			return agentCredentials{nodeID: nodeID, secret: value}
+		}
+		return agentCredentials{token: value}
+	}
+	q := r.URL.Query()
+	creds := agentCredentials{nodeID: q.Get("node_id"), secret: q.Get("secret"), legacy: true}
+	if creds.nodeID == "" || creds.secret == "" {
+		creds.token = q.Get("token")
+	}
+	return creds
+}
+
 // AgentWSHandler handles /ws/agent WebSocket connections from node agents.
 //
-// Two connection modes:
-//   - First time:  ?token=xxx           → validate registration token, wait for register message to create Node
-//   - Reconnect:   ?node_id=xxx&secret=xxx  → validate existing node identity
+// Two connection modes (readAgentCredentials has the wire format):
+//   - First time: registration token → wait for the register message to create the Node
+//   - Reconnect:  node id + secret   → validate the existing node's identity
 func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := c.Query("token")
-		nodeID := c.Query("node_id")
-		secret := c.Query("secret")
+		creds := readAgentCredentials(c.Request)
 
 		// Determine connection mode
 		var (
@@ -77,9 +114,18 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 			existingNode *model.Node              // non-nil = reconnection
 		)
 
-		if nodeID != "" && secret != "" {
+		if creds.nodeID != "" && creds.secret != "" {
 			// Reconnection mode: validate node_id + secret
-			node, err := store.GetNodeBySecret(nodeID, secret)
+			node, rotationID, err := store.AuthenticateNode(creds.nodeID, creds.secret)
+			if err != nil && !errors.Is(err, store.ErrNodeAuth) {
+				// Not the agent's fault: a 401 would make it doubt its secret.
+				log.Printf("Agent authentication unavailable: %v", err)
+				c.JSON(http.StatusServiceUnavailable, model.ErrorResponse{
+					Error:   "unavailable",
+					Message: "authentication is temporarily unavailable",
+				})
+				return
+			}
 			if err != nil {
 				c.JSON(http.StatusUnauthorized, model.ErrorResponse{
 					Error:   "unauthorized",
@@ -88,9 +134,22 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 				return
 			}
 			existingNode = node
-		} else if token != "" {
+			if rotationID != "" {
+				log.Printf("Agent secret rotated: node=%s rotation=%s", node.ID, rotationID)
+				// Whoever is still connected did so with the secret that just died.
+				deps.NodeManager.CloseConn(node.ID)
+				entry := rotationAudit(node, rotationID, "committed")
+				entry.Source = "agent"
+				if err := store.CreateAuditLog(entry); err != nil {
+					log.Printf("Failed to audit secret rotation: node=%s: %v", node.ID, err)
+				}
+			}
+			if creds.legacy {
+				log.Printf("Agent authenticated through the URL query (deprecated, update the agent): node=%s", node.ID)
+			}
+		} else if creds.token != "" {
 			// First-time registration mode: validate registration token
-			rt, err := store.GetRegistrationToken(token)
+			rt, err := store.GetRegistrationToken(creds.token)
 			if err != nil {
 				c.JSON(http.StatusUnauthorized, model.ErrorResponse{
 					Error:   "unauthorized",
@@ -99,10 +158,13 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 				return
 			}
 			regToken = rt
+			if creds.legacy {
+				log.Printf("Agent registering through the URL query (deprecated, update the agent)")
+			}
 		} else {
 			c.JSON(http.StatusUnauthorized, model.ErrorResponse{
 				Error:   "unauthorized",
-				Message: "provide either ?token=xxx or ?node_id=xxx&secret=xxx",
+				Message: "provide a registration token, or a node id and its secret",
 			})
 			return
 		}
@@ -125,14 +187,13 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 
 		// If reconnecting, send ack immediately and register connection
 		if existingNode != nil {
-			ack := model.WSMessage{
-				Type: "register_ack",
-				Payload: model.AgentAuthResponse{
-					NodeID:         existingNode.ID,
-					Secret:         existingNode.AgentSecret,
-					MetricsVersion: 1,
-				},
+			payload := model.AgentAuthResponse{NodeID: existingNode.ID, MetricsVersion: 1}
+			if creds.legacy {
+				// These agents save whatever secret the ack names, so leaving it
+				// out would wipe theirs. Name the one they just presented.
+				payload.Secret = creds.secret
 			}
+			ack := model.WSMessage{Type: "register_ack", Payload: payload}
 			if err := conn.WriteJSON(ack); err != nil {
 				log.Printf("Failed to send register_ack: %v", err)
 				return
@@ -151,6 +212,16 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 				}
 				log.Printf("Agent disconnected (reconnect): node=%s", existingNode.ID)
 			}()
+
+			// A rotation may have retired this secret since it was checked above,
+			// in which case this connection has just displaced the legitimate one.
+			// Registered connections are closed on commit, so checking once after
+			// registering leaves no gap.
+			if ok, err := store.IsCurrentSecret(existingNode.ID, creds.secret); err != nil || !ok {
+				log.Printf("Agent secret no longer current, closing: node=%s", existingNode.ID)
+				_ = conn.Close()
+				return
+			}
 
 			// Heal nodes whose stored IP is private/garbage (NAT'd agent picked
 			// the wrong interface) by replacing with the public connection IP
@@ -211,7 +282,11 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 			reg.IP = preferredIP(reg.IP, clientIP)
 
 			// Create node in database (with best-effort GeoIP lookup)
-			agentSecret := uuid.New().String()
+			agentSecret, err := store.NewAgentSecret()
+			if err != nil {
+				log.Printf("Failed to generate an agent secret: %v", err)
+				return
+			}
 			geo, _ := deps.GeoIP.Lookup(reg.IP)
 			node, err := store.CreateNodeFromRegistration(reg, regToken.AliasPrefix, agentSecret, geo)
 			if err != nil {
@@ -251,6 +326,7 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 			ac := deps.NodeManager.RegisterConn(node.ID, conn, func(ac *agentnode.AgentConn) {
 				ac.ConfigureExporter(reg)
 				ac.SetServicesVersion(reg.ServicesVersion)
+				ac.SetSecretRotationVersion(reg.SecretRotationVersion)
 				installSystemHandlers(deps, node.ID, clientIP, ac)
 			})
 			defer func() {

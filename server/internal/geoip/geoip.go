@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/momaek/tolato/server/internal/redact"
 	"github.com/oschwald/maxminddb-golang"
 )
 
@@ -169,7 +170,7 @@ func (s *Service) openOrFetch(name, url string, dst **maxminddb.Reader) {
 	}
 	log.Printf("geoip: %s missing, downloading from %s", name, url)
 	if err := s.download(url, path); err != nil {
-		log.Printf("geoip: download %s failed: %v", name, err)
+		log.Printf("geoip: download %s failed: %s", name, redact.Error(err))
 		return
 	}
 	r, err := maxminddb.Open(path)
@@ -183,7 +184,7 @@ func (s *Service) openOrFetch(name, url string, dst **maxminddb.Reader) {
 func (s *Service) refreshOne(name, url string, swap func(*maxminddb.Reader)) {
 	path := filepath.Join(s.dataDir, name)
 	if err := s.download(url, path); err != nil {
-		log.Printf("geoip: refresh %s failed: %v", name, err)
+		log.Printf("geoip: refresh %s failed: %s", name, redact.Error(err))
 		return
 	}
 	r, err := maxminddb.Open(path)

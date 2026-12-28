@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/momaek/tolato/server/internal/model"
+	"github.com/momaek/tolato/server/internal/redact"
 )
 
 // tokenSource exchanges credentials for a bearer token and caches it until it
@@ -59,6 +61,8 @@ func (t *tokenSource) fetchLocked(ctx context.Context) (string, error) {
 		vars[k] = v
 	}
 
+	secrets := sensitiveValues(t.cfg.Params)
+
 	method := strings.ToUpper(t.cfg.Request.Method)
 	if method == "" {
 		method = http.MethodPost
@@ -68,7 +72,7 @@ func (t *tokenSource) fetchLocked(ctx context.Context) (string, error) {
 
 	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("token request build: %w", err)
+		return "", errors.New("token request build: " + redact.Error(err, secrets...))
 	}
 	for k, v := range t.cfg.Request.Headers {
 		req.Header.Set(k, renderPlain(v, vars))
@@ -76,20 +80,23 @@ func (t *tokenSource) fetchLocked(ctx context.Context) (string, error) {
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("token request: %w", err)
+		return "", errors.New("token request: " + redact.Error(err, secrets...))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return "", fmt.Errorf("token response not JSON (status %d): %s", resp.StatusCode, trunc(raw))
+		return "", fmt.Errorf("token response not JSON (status %d, %d bytes)", resp.StatusCode, len(raw))
 	}
 
 	tokVal, ok := getPath(data, t.cfg.Extract.TokenPath)
 	tok, _ := tokVal.(string)
 	if !ok || tok == "" {
-		return "", fmt.Errorf("token not found at %q (status %d): %s", t.cfg.Extract.TokenPath, resp.StatusCode, trunc(raw))
+		// The body names the provider's error, but may also hold the token under
+		// a path the config didn't expect.
+		body := redact.Text(redact.JSON(data), secrets...)
+		return "", fmt.Errorf("token not found at %q (status %d): %s", t.cfg.Extract.TokenPath, resp.StatusCode, trunc([]byte(body)))
 	}
 
 	ttl := t.cfg.Extract.TTLFallbackSeconds

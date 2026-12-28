@@ -42,6 +42,7 @@ var adminOnlyPrefixes = []string{
 	"/api/node-groups",
 	"/api/grants",
 	"/api/nodes/:id/access",
+	"/api/nodes/:id/rotate-secret",
 }
 
 type route struct {
