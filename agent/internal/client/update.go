@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/momaek/tolato/agent/internal/redact"
 )
 
 // UpdateResultPayload reports the outcome of a self-update back to the server.
@@ -58,10 +60,10 @@ func (c *Client) doUpdate() UpdateResultPayload {
 
 	dlURL, err := c.releaseURL()
 	if err != nil {
-		res.Error = "build download url: " + err.Error()
+		res.Error = "build download url: " + redact.Error(err)
 		return res
 	}
-	log.Printf("[update] downloading %s", dlURL)
+	log.Printf("[update] downloading %s", redact.URL(dlURL))
 
 	exePath, err := os.Executable()
 	if err != nil {
@@ -85,7 +87,7 @@ func (c *Client) doUpdate() UpdateResultPayload {
 
 	if err := downloadTo(c.ctx, dlURL, tmp); err != nil {
 		tmp.Close()
-		res.Error = "download: " + err.Error()
+		res.Error = "download: " + redact.Error(err)
 		return res
 	}
 	tmp.Close()

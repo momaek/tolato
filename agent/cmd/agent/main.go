@@ -18,6 +18,7 @@ import (
 	"github.com/momaek/tolato/agent/internal/executor"
 	"github.com/momaek/tolato/agent/internal/identity"
 	"github.com/momaek/tolato/agent/internal/nodeexporter"
+	"github.com/momaek/tolato/agent/internal/redact"
 	"github.com/momaek/tolato/agent/internal/services"
 )
 
@@ -129,7 +130,7 @@ func main() {
 		wsClient.Stop()
 	}()
 
-	log.Printf("tolato agent starting (server=%s, data-dir=%s)", serverURL, dataDir)
+	log.Printf("tolato agent starting (server=%s, data-dir=%s)", redact.URL(serverURL), dataDir)
 	wsClient.Run()
 	log.Println("tolato agent stopped")
 }

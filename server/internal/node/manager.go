@@ -45,6 +45,9 @@ var (
 	agentWriteWait  = 10 * time.Second
 )
 
+// ErrRequestTimeout means the agent stayed connected but did not answer.
+var ErrRequestTimeout = errors.New("request timed out")
+
 // AgentFrame is a message decoded off the agent's socket. Payload is kept as
 // raw JSON so each handler can unmarshal it into its own typed struct via
 // Decode() — no generic `map[string]any` round-trip, no double-marshal.
@@ -85,6 +88,8 @@ type AgentConn struct {
 	streams         map[string]chan *AgentFrame // long-lived stream id → frames
 	handlers        SystemHandlers
 	servicesVersion int
+
+	secretRotationVersion int
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -144,7 +149,7 @@ func (ac *AgentConn) Request(ctx context.Context, msgType string, payload any, t
 	case reply := <-ch:
 		return reply, nil
 	case <-time.After(timeout):
-		return nil, errors.New("request timed out")
+		return nil, ErrRequestTimeout
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-ac.done:
@@ -307,6 +312,7 @@ func (ac *AgentConn) dispatch(msg *AgentFrame) {
 		if json.Unmarshal(msg.Payload, &reg) == nil {
 			ac.ConfigureExporter(reg)
 			ac.SetServicesVersion(reg.ServicesVersion)
+			ac.SetSecretRotationVersion(reg.SecretRotationVersion)
 		}
 		if ac.handlers.OnReRegister != nil {
 			ac.handlers.OnReRegister(msg.Payload)

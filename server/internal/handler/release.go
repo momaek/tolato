@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/momaek/tolato/server/internal/redact"
 )
 
 // ReleaseProxy reverse-proxies GET /releases/<path> to <upstream>/<path>,
@@ -35,14 +36,14 @@ func ReleaseProxy(deps *Deps) gin.HandlerFunc {
 
 		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, target, nil)
 		if err != nil {
-			c.String(http.StatusBadGateway, "failed to build upstream request: %v", err)
+			c.String(http.StatusBadGateway, "failed to build upstream request")
 			return
 		}
 		req.Header.Set("User-Agent", "tolato-release-proxy")
 
 		resp, err := client.Do(req)
 		if err != nil {
-			c.String(http.StatusBadGateway, "upstream fetch failed: %v", err)
+			c.String(http.StatusBadGateway, "upstream fetch failed: %s", redact.Error(err))
 			return
 		}
 		defer resp.Body.Close()

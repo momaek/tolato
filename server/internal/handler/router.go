@@ -66,7 +66,10 @@ func (d *Deps) AuthenticateToken(tokenString string) (*model.User, error) {
 
 // SetupRouter creates and configures the Gin router with all routes.
 func SetupRouter(deps *Deps) *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+	// Not gin.Default(): its logger and recovery print query strings and
+	// headers, which is where agents carry their credentials.
+	r.Use(middleware.AccessLog(gin.DefaultWriter), middleware.Recovery())
 
 	// Trust loopback + RFC1918 ranges. The server binds to 127.0.0.1 on the
 	// host (see docker-compose.yaml) and only to the container interface
@@ -136,6 +139,9 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	// The grant list resolved into effective access, from either direction.
 	admin.GET("/users/:id/access", UserAccess(deps))
 	admin.GET("/nodes/:id/access", NodeAccess(deps))
+
+	// Replaces a node's long-lived credential; see node_secret.go.
+	admin.POST("/nodes/:id/rotate-secret", RotateNodeSecret(deps))
 
 	// Conversations
 	protected.POST("/conversations", CreateConversation(deps))

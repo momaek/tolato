@@ -298,6 +298,18 @@ export default {
     updateAgentSuccess: 'Agent updated: {old} → {new}',
     updateAgentNoChange: 'Agent already up to date ({version})',
     updateAgentFailed: 'Agent update failed: {error}',
+    rotateSecret: 'Rotate Secret',
+    rotatingSecret: 'Rotating…',
+    rotateSecretDesc: 'Replaces the credential this node\'s agent uses to connect to the server. The new one is generated on the server and handed to the agent directly; it is never shown.',
+    rotateSecretImpact: 'The agent reconnects once. Open terminals, running commands and file transfers on this node will be interrupted.',
+    rotateSecretSafe: 'The current secret keeps working until the agent has connected with the new one, so a failed rotation does not cut the node off.',
+    rotateSecretConfirm: 'Rotate now',
+    rotateSecretSuccess: 'Secret rotated. The old one no longer works.',
+    rotateSecretPending: 'The agent has not reconnected yet. The rotation completes when it does; if it has not by {time}, the current secret stays in force.',
+    rotateSecretFailed: 'Secret not rotated: {error}',
+    rotateSecretOffline: 'the node is offline.',
+    rotateSecretUnsupported: 'this agent is too old. Update the agent first.',
+    rotateSecretInProgress: 'another rotation is still in progress. Try again in a few minutes.',
   },
 
   auditLog: {

@@ -309,6 +309,16 @@ type CreateNodeRequest struct {
 	NodeGroupID *string `json:"node_group_id,omitempty"`
 }
 
+// RotateNodeSecretResponse reports where a rotation got to; the secret itself is
+// never returned. Status "rotated": the agent is back with the new secret and
+// the old one is dead. Status "pending": the agent has not come back yet; both
+// secrets work until it does, or until ExpiresAt, when the new one is dropped.
+type RotateNodeSecretResponse struct {
+	Status     string     `json:"status"`
+	RotationID string     `json:"rotation_id"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
 type CreateNodeResponse struct {
 	Token       string `json:"token"`        // reusable registration token (valid for multiple agents)
 	InstallCmd  string `json:"install_cmd"`  // full install command for copy-paste

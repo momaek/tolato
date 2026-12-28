@@ -296,6 +296,18 @@ export default {
     updateAgentSuccess: 'Agent 已更新：{old} → {new}',
     updateAgentNoChange: 'Agent 已是最新版本（{version}）',
     updateAgentFailed: 'Agent 更新失败：{error}',
+    rotateSecret: '轮换密钥',
+    rotatingSecret: '轮换中…',
+    rotateSecretDesc: '更换该节点的 agent 连接服务端所用的凭据。新密钥由服务端生成并直接下发给 agent，不会显示出来。',
+    rotateSecretImpact: 'Agent 会重连一次，该节点上打开的终端、正在执行的命令和文件传输会中断。',
+    rotateSecretSafe: '在 agent 用新密钥连上之前，当前密钥一直有效，所以轮换失败不会让节点失联。',
+    rotateSecretConfirm: '立即轮换',
+    rotateSecretSuccess: '密钥已轮换，旧密钥已失效。',
+    rotateSecretPending: 'Agent 尚未重连，重连后轮换会自动完成；若到 {time} 仍未重连，则继续使用当前密钥。',
+    rotateSecretFailed: '密钥未轮换：{error}',
+    rotateSecretOffline: '节点不在线。',
+    rotateSecretUnsupported: 'agent 版本过旧，请先更新 agent。',
+    rotateSecretInProgress: '已有一次轮换正在进行，请几分钟后再试。',
   },
 
   auditLog: {

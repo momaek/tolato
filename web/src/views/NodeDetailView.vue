@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Server, Cpu, HardDrive, Activity, Terminal as TerminalIcon, Info, Calendar, RefreshCw, Users as UsersIcon, Loader2 } from 'lucide-vue-next'
+import { ArrowLeft, Server, Cpu, HardDrive, Activity, Terminal as TerminalIcon, Info, Calendar, RefreshCw, KeyRound, Users as UsersIcon, Loader2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
@@ -14,12 +14,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { getNode, getNodeCommands, updateNodeAgent, getNodeAccess } from '@/services/api'
+import { getNode, getNodeCommands, updateNodeAgent, rotateNodeSecret, getNodeAccess } from '@/services/api'
 import type { NodeDetail, NodeCommandItem, UserAccessItem } from '@/types/api'
 import { useAppStore } from '@/stores/app'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -95,6 +96,40 @@ async function runUpdateAgent() {
     updateMessage.value = { tone: 'error', text: t('nodeDetail.updateAgentFailed', { error: detail }) }
   } finally {
     updating.value = false
+  }
+}
+
+// --- Rotate the agent's secret (admin only) ---
+const showRotate = ref(false)
+const rotating = ref(false)
+
+const ROTATE_ERRORS: Record<string, string> = {
+  node_offline: 'nodeDetail.rotateSecretOffline',
+  agent_unsupported: 'nodeDetail.rotateSecretUnsupported',
+  rotation_in_progress: 'nodeDetail.rotateSecretInProgress',
+}
+
+async function runRotateSecret() {
+  if (rotating.value) return
+  rotating.value = true
+  updateMessage.value = null
+  try {
+    const res = await rotateNodeSecret(nodeId)
+    updateMessage.value = {
+      tone: 'success',
+      text: res.status === 'rotated'
+        ? t('nodeDetail.rotateSecretSuccess')
+        : t('nodeDetail.rotateSecretPending', { time: res.expires_at ? formatTime(res.expires_at) : '-' }),
+    }
+  } catch (e) {
+    const err = e as { response?: { data?: { error?: string; message?: string } }; message?: string }
+    const data = err.response?.data
+    const known = ROTATE_ERRORS[data?.error ?? '']
+    const detail = known ? t(known) : data?.message || err.message || 'unknown error'
+    updateMessage.value = { tone: 'error', text: t('nodeDetail.rotateSecretFailed', { error: detail }) }
+  } finally {
+    rotating.value = false
+    showRotate.value = false
   }
 }
 
@@ -215,6 +250,17 @@ const expiresInfo = computed(() => {
       >
         <RefreshCw class="h-4 w-4 mr-1" :class="{ 'animate-spin': updating }" />
         {{ updating ? $t('nodeDetail.updatingAgent') : $t('nodeDetail.updateAgent') }}
+      </Button>
+      <Button
+        v-if="node && appStore.isAdmin"
+        variant="outline"
+        size="sm"
+        :disabled="node.status !== 'online' || updating || rotating"
+        :title="$t('nodeDetail.rotateSecret')"
+        @click="showRotate = true"
+      >
+        <KeyRound class="h-4 w-4 mr-1" />
+        {{ rotating ? $t('nodeDetail.rotatingSecret') : $t('nodeDetail.rotateSecret') }}
       </Button>
       <Button
         v-if="node && canOperate"
@@ -370,6 +416,27 @@ const expiresInfo = computed(() => {
       <span style="color: var(--muted-foreground)">{{ $t('common.loading') }}</span>
     </div>
   </div>
+
+    <!-- Rotate the agent's secret -->
+    <Dialog v-if="appStore.isAdmin" :open="showRotate" @update:open="showRotate = $event || rotating">
+      <DialogContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{{ $t('nodeDetail.rotateSecret') }}</DialogTitle>
+          <DialogDescription>{{ $t('nodeDetail.rotateSecretDesc') }}</DialogDescription>
+        </DialogHeader>
+        <div class="space-y-2 text-sm">
+          <p>{{ $t('nodeDetail.rotateSecretImpact') }}</p>
+          <p style="color: var(--muted-foreground)">{{ $t('nodeDetail.rotateSecretSafe') }}</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" :disabled="rotating" @click="showRotate = false">{{ $t('common.cancel') }}</Button>
+          <Button :disabled="rotating" @click="runRotateSecret()">
+            <Loader2 v-if="rotating" class="mr-1 h-4 w-4 animate-spin" />
+            {{ rotating ? $t('nodeDetail.rotatingSecret') : $t('nodeDetail.rotateSecretConfirm') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Who can reach this node -->
     <Dialog :open="showAccess" @update:open="showAccess = $event">

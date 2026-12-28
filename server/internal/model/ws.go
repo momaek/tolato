@@ -98,6 +98,7 @@ const (
 	AgentTypePTYExit       = "pty_exit"
 	AgentTypeFileResult    = "file_result"
 	AgentTypeUpdateResult  = "update_result"
+	AgentTypeRotateResult  = "rotate_secret_result"
 )
 
 // Server -> Agent event types
@@ -109,11 +110,16 @@ const (
 	AgentTypePTYClose  = "pty_close"
 	AgentTypeFileOp    = "file_op"
 	AgentTypeUpdate    = "update"
+	AgentTypeRotate    = "rotate_secret"
 )
 
 // --- Agent -> Server payloads ---
 
 type AgentRegisterPayload struct {
+	// SecretRotationVersion is 1 on agents that understand rotate_secret. They
+	// keep the old secret next to the new one until the server has accepted the
+	// new one, which is what makes a rotation safe to abandon at any point.
+	SecretRotationVersion  int     `json:"secret_rotation_version,omitempty"`
 	ServicesVersion        int     `json:"services_version,omitempty"`
 	NodeExporterEnabled    bool    `json:"node_exporter_enabled,omitempty"`
 	MetricsIntervalSeconds float64 `json:"metrics_interval_seconds,omitempty"`
@@ -155,7 +161,23 @@ type AgentUpdateResultPayload struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// AgentRotateResultPayload is the agent's answer to rotate_secret. It names the
+// rotation and never carries a secret.
+type AgentRotateResultPayload struct {
+	RotationID string `json:"rotation_id"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+}
+
 // --- Server -> Agent payloads ---
+
+// AgentRotatePayload hands an agent its next secret. The agent persists it,
+// answers, and reconnects with it.
+type AgentRotatePayload struct {
+	RotationID string `json:"rotation_id"`
+	NodeID     string `json:"node_id"`
+	Secret     string `json:"secret"`
+}
 
 type AgentCommandPayload struct {
 	Action  string `json:"action"` // "execute_command"
@@ -164,10 +186,13 @@ type AgentCommandPayload struct {
 }
 
 // AgentAuthResponse is sent to the agent after successful token validation.
+// Secret is set when it is news to the agent (first registration), and for
+// agents that authenticated through the URL query, which overwrite their stored
+// secret with whatever this says.
 type AgentAuthResponse struct {
 	MetricsVersion int    `json:"metrics_version,omitempty"`
 	NodeID         string `json:"node_id"`
-	Secret         string `json:"secret"`
+	Secret         string `json:"secret,omitempty"`
 }
 
 // ============================================================================

@@ -34,10 +34,17 @@ func CreateRegistrationToken(aliasPrefix *string, nodeGroupID *string, expiry ti
 }
 
 // GetRegistrationToken returns a token by ID if it exists and hasn't expired.
+// The token is its own primary key, so unlike a node secret it has to be looked
+// up by value; it travels as a bound parameter, which newLogger keeps out of the
+// logs.
 func GetRegistrationToken(tokenID string) (*model.RegistrationToken, error) {
 	var token model.RegistrationToken
 	if err := DB.Where("id = ? AND expires_at > ?", tokenID, time.Now()).First(&token).Error; err != nil {
 		return nil, err
+	}
+	// The database compares under its collation; insist on the exact bytes.
+	if !SecretsEqual(token.ID, tokenID) {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &token, nil
 }
@@ -141,15 +148,6 @@ func ListExternalNodesScoped(name, ip string, visibleIDs []string, unrestricted 
 func GetNodeByID(id string) (*model.Node, error) {
 	var node model.Node
 	if err := DB.First(&node, "id = ?", id).Error; err != nil {
-		return nil, err
-	}
-	return &node, nil
-}
-
-// GetNodeBySecret finds a node by ID and validates its secret for reconnection.
-func GetNodeBySecret(nodeID, secret string) (*model.Node, error) {
-	var node model.Node
-	if err := DB.Where("id = ? AND agent_secret = ?", nodeID, secret).First(&node).Error; err != nil {
 		return nil, err
 	}
 	return &node, nil

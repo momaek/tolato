@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/momaek/tolato/agent/internal/executor"
 	"github.com/momaek/tolato/agent/internal/files"
 	"github.com/momaek/tolato/agent/internal/identity"
+	"github.com/momaek/tolato/agent/internal/redact"
 	"github.com/momaek/tolato/agent/internal/services"
 	"github.com/momaek/tolato/agent/internal/terminal"
 )
@@ -76,6 +78,7 @@ type WSMessage struct {
 // RegisterPayload is sent from agent to server on connect.
 type RegisterPayload struct {
 	ServicesVersion        int     `json:"services_version,omitempty"`
+	SecretRotationVersion  int     `json:"secret_rotation_version,omitempty"`
 	NodeExporterEnabled    bool    `json:"node_exporter_enabled,omitempty"`
 	MetricsIntervalSeconds float64 `json:"metrics_interval_seconds,omitempty"`
 	Hostname               string  `json:"hostname"`
@@ -112,7 +115,8 @@ type CommandResultPayload struct {
 	DurationMS int64  `json:"duration_ms"`
 }
 
-// RegisterAckPayload is received from the server after registration.
+// RegisterAckPayload is received from the server after registration. Secret is
+// only of interest the first time; after that the agent already has it.
 type RegisterAckPayload struct {
 	MetricsVersion int    `json:"metrics_version,omitempty"`
 	NodeID         string `json:"node_id"`
@@ -167,6 +171,13 @@ type Client struct {
 	identityStore *identity.Store
 	ident         *identity.Identity
 
+	// Credential state, only touched from the Run goroutine (as is ident).
+	// connSecret is the node secret the current connection authenticated with;
+	// empty while registering with a token. usePrevious makes the next dial
+	// present ident.PreviousSecret, after the server refused ident.Secret.
+	connSecret  string
+	usePrevious bool
+
 	nodeExporter *metricsConfig
 	services     *services.Manager
 	collector    *collector.Collector
@@ -217,8 +228,14 @@ func (c *Client) Run() {
 		}
 
 		err := c.connectAndServe()
+		if errors.Is(err, errSecretRotated) {
+			// The server is waiting to see the new secret.
+			log.Printf("[ws] node secret replaced, reconnecting with the new one")
+			backoff = initialBackoff
+			continue
+		}
 		if err != nil {
-			log.Printf("[ws] connection error: %v", err)
+			log.Printf("[ws] connection error: %s", c.redactErr(err))
 		}
 		if !c.ackedAt.IsZero() && time.Since(c.ackedAt) >= stableAfter {
 			backoff = initialBackoff
@@ -261,15 +278,21 @@ func (c *Client) Stop() {
 func (c *Client) connectAndServe() error {
 	c.ackedAt = time.Time{}
 
-	wsURL, err := c.buildURL()
+	wsURL, header, err := c.handshake()
 	if err != nil {
 		return fmt.Errorf("build URL: %w", err)
 	}
 
-	log.Printf("[ws] connecting to %s", wsURL)
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	log.Printf("[ws] connecting to %s", redact.URL(wsURL))
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, header)
 	if err != nil {
-		return fmt.Errorf("dial: %w", err)
+		if resp == nil {
+			return fmt.Errorf("dial: %w", err)
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return c.credentialsRefused()
+		}
+		return fmt.Errorf("dial: %w (HTTP %d)", err, resp.StatusCode)
 	}
 
 	c.connMu.Lock()
@@ -324,25 +347,63 @@ func (c *Client) connectAndServe() error {
 	return err
 }
 
-// buildURL constructs the WebSocket URL with appropriate query params.
-func (c *Client) buildURL() (string, error) {
+// headerAgentNodeID tells the server that the bearer credential is this node's
+// secret rather than a registration token.
+const headerAgentNodeID = "X-Agent-Node-ID"
+
+// handshake returns the URL and headers to dial with, and records which secret
+// they present. Credentials travel in the Authorization header: unlike the URL,
+// neither this agent nor a reverse proxy writes that to a log.
+func (c *Client) handshake() (string, http.Header, error) {
 	u, err := url.Parse(c.serverURL)
 	if err != nil {
-		return "", err
+		return "", nil, err
+	}
+	// Older versions sent credentials here; don't let a --server value copied
+	// from one of their log lines bring them back.
+	if u.RawQuery != "" {
+		q := u.Query()
+		q.Del("node_id")
+		q.Del("secret")
+		q.Del("token")
+		u.RawQuery = q.Encode()
 	}
 
-	q := u.Query()
+	header := http.Header{}
+	c.connSecret = ""
 	if c.ident != nil {
 		// Reconnect with identity
-		q.Set("node_id", c.ident.NodeID)
-		q.Set("secret", c.ident.Secret)
+		c.connSecret = c.ident.Secret
+		if c.usePrevious && c.ident.PreviousSecret != "" {
+			c.connSecret = c.ident.PreviousSecret
+		}
+		header.Set(headerAgentNodeID, c.ident.NodeID)
+		header.Set("Authorization", "Bearer "+c.connSecret)
 	} else if c.token != "" {
 		// First connect with token
-		q.Set("token", c.token)
+		header.Set("Authorization", "Bearer "+c.token)
 	}
-	u.RawQuery = q.Encode()
+	return u.String(), header, nil
+}
 
-	return u.String(), nil
+// credentialsRefused reports an HTTP 401. If a rotation is unresolved, the
+// server may have dropped the new secret, so the next dial tries the other one.
+// Neither is discarded until the server has accepted one of them.
+func (c *Client) credentialsRefused() error {
+	if c.ident != nil && c.ident.PreviousSecret != "" {
+		c.usePrevious = !c.usePrevious
+		return errors.New("dial: server refused this node secret, trying the other one of an unfinished rotation")
+	}
+	return errors.New("dial: server refused the agent's credentials (HTTP 401); a server older than this agent must be upgraded first")
+}
+
+// redactErr renders err for the log without any credential this agent holds.
+func (c *Client) redactErr(err error) string {
+	secrets := []string{c.token, c.connSecret}
+	if c.ident != nil {
+		secrets = append(secrets, c.ident.Secret, c.ident.PreviousSecret)
+	}
+	return redact.Error(err, secrets...)
 }
 
 // sendRegister sends the register message with system info.
@@ -350,15 +411,16 @@ func (c *Client) sendRegister() error {
 	sysInfo := c.collector.GetSystemInfo()
 
 	payload := RegisterPayload{
-		NodeExporterEnabled: c.nodeExporter != nil,
-		Hostname:            sysInfo.Hostname,
-		OS:                  sysInfo.OS,
-		Kernel:              sysInfo.Kernel,
-		IP:                  sysInfo.IP,
-		AgentVersion:        Version,
-		CPUCores:            sysInfo.CPUCores,
-		MemoryTotalMB:       sysInfo.MemoryTotalMB,
-		DiskTotalGB:         sysInfo.DiskTotalGB,
+		SecretRotationVersion: 1,
+		NodeExporterEnabled:   c.nodeExporter != nil,
+		Hostname:              sysInfo.Hostname,
+		OS:                    sysInfo.OS,
+		Kernel:                sysInfo.Kernel,
+		IP:                    sysInfo.IP,
+		AgentVersion:          Version,
+		CPUCores:              sysInfo.CPUCores,
+		MemoryTotalMB:         sysInfo.MemoryTotalMB,
+		DiskTotalGB:           sysInfo.DiskTotalGB,
 	}
 	if c.services != nil {
 		payload.ServicesVersion = 1
@@ -442,6 +504,12 @@ func (c *Client) readLoop(conn *websocket.Conn, metricsReady chan<- int) error {
 				default:
 				}
 			}
+		case "rotate_secret":
+			// Inline, not in a goroutine: it replaces ident, and nothing else on
+			// this connection matters once it has.
+			if c.handleRotateSecret(msg) {
+				return errSecretRotated
+			}
 		case "command":
 			go c.handleCommand(msg)
 		case "update":
@@ -471,12 +539,25 @@ func (c *Client) handleRegisterAck(msg WSMessage) {
 		log.Printf("[ws] failed to parse register_ack: %v", err)
 		return
 	}
+
+	nodeID, secret := ack.NodeID, ack.Secret
+	if c.connSecret != "" {
+		// The server has just accepted this secret, so it is the one to keep,
+		// and any other one left over from a rotation is dead.
+		nodeID, secret = c.ident.NodeID, c.connSecret
+	}
+	if nodeID == "" || secret == "" {
+		log.Printf("[ws] register_ack carries no identity, ignoring it")
+		return
+	}
 	c.ackedAt = time.Now()
+	c.connSecret = secret
+	c.usePrevious = false
 
 	sysInfo := c.collector.GetSystemInfo()
 	c.ident = &identity.Identity{
-		NodeID:   ack.NodeID,
-		Secret:   ack.Secret,
+		NodeID:   nodeID,
+		Secret:   secret,
 		Hostname: sysInfo.Hostname,
 		OS:       sysInfo.OS,
 		Version:  Version,
@@ -485,7 +566,7 @@ func (c *Client) handleRegisterAck(msg WSMessage) {
 	if err := c.identityStore.Save(c.ident); err != nil {
 		log.Printf("[ws] failed to save identity: %v", err)
 	} else {
-		log.Printf("[ws] registered as node_id=%s, identity saved to %s", ack.NodeID, c.identityStore.Path())
+		log.Printf("[ws] registered as node_id=%s, identity saved to %s", nodeID, c.identityStore.Path())
 	}
 }
 
@@ -502,7 +583,9 @@ func (c *Client) handleCommand(msg WSMessage) {
 		return
 	}
 
-	log.Printf("[ws] executing command (id=%s, timeout=%ds): %s", msg.ID, cmd.Timeout, cmd.Command)
+	// Not the command itself: command lines carry passwords and tokens, and the
+	// server's audit log already has it.
+	log.Printf("[ws] executing command (id=%s, timeout=%ds, %d bytes)", msg.ID, cmd.Timeout, len(cmd.Command))
 
 	result := c.executor.Execute(context.Background(), cmd.Command, cmd.Timeout)
 
