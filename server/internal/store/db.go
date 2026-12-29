@@ -107,7 +107,6 @@ func initDefaultSettings() {
 		"security.command_blacklist":  []string{},
 		"agent.heartbeat_interval":    30,
 		"agent.command_timeout":       60,
-		"agent.output_max_lines":      10000,
 		"chat.context_rounds":         20,
 		"chat.output_truncate_lines":  100,
 		"chat.custom_system_prompt":   "",

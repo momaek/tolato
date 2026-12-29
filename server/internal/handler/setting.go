@@ -167,9 +167,6 @@ func GetAgentSettings(deps *Deps) gin.HandlerFunc {
 		if v, ok := raw["command_timeout"]; ok {
 			unmarshalSetting(v, &settings.CommandTimeout)
 		}
-		if v, ok := raw["output_max_lines"]; ok {
-			unmarshalSetting(v, &settings.OutputMaxLines)
-		}
 
 		c.JSON(http.StatusOK, settings)
 	}
@@ -186,7 +183,6 @@ func PutAgentSettings(deps *Deps) gin.HandlerFunc {
 		settings := map[string]string{
 			"agent.heartbeat_interval": marshalSetting(req.HeartbeatInterval),
 			"agent.command_timeout":    marshalSetting(req.CommandTimeout),
-			"agent.output_max_lines":   marshalSetting(req.OutputMaxLines),
 		}
 
 		if err := store.SetSettingsGroup(settings); err != nil {

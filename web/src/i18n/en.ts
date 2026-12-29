@@ -327,6 +327,7 @@ export default {
     failedToLoad: 'Failed to load audit logs',
     removeFilter: 'Remove filter',
     filterByMetadata: 'Show only calls with this tag',
+    truncated: 'Only the beginning is shown.',
     redacted: 'redacted',
     outputRedacted: 'Output not recorded: the caller asked for it to be kept out of the log.',
     digest: '{bytes} bytes · sha256 {sha256}',
@@ -418,7 +419,6 @@ export default {
       description: 'Configure agent behavior on managed nodes.',
       heartbeatInterval: 'Heartbeat Interval (seconds)',
       commandTimeout: 'Command Timeout (seconds)',
-      outputMaxLines: 'Output Max Lines',
     },
     conversation: {
       title: 'Conversation Settings',

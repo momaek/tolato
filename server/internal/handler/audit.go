@@ -124,6 +124,7 @@ func auditLogItem(l model.AuditLog) model.AuditLogItem {
 		OutputRedacted: l.StdoutDigest != nil || l.StderrDigest != nil,
 		StdoutDigest:   l.StdoutDigest,
 		StderrDigest:   l.StderrDigest,
+		Truncated:      l.Truncated,
 		DurationMS:     l.DurationMS,
 		Confirmed:      l.Confirmed,
 		Source:         l.Source,

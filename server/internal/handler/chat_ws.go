@@ -32,6 +32,15 @@ const (
 	chatReadTimeout = 60 * time.Second // must be > chatPingPeriod
 )
 
+// Frame size limits for browser sockets (chat and terminal). Anyone can open
+// one, so until the first message has authenticated it, only enough for a
+// token is read. After that the largest legitimate frames are a pasted chat
+// message or terminal input, and a file upload chunk (512 KiB as base64).
+const (
+	wsAuthReadLimit   = 64 << 10
+	wsClientReadLimit = 4 << 20
+)
+
 // ChatWSHandler handles the frontend chat WebSocket connection at /ws/chat.
 // Authentication is performed via the first message after connection upgrade:
 //
@@ -48,6 +57,7 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 		}
 
 		// Wait for auth message with a deadline
+		conn.SetReadLimit(wsAuthReadLimit)
 		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 
 		_, raw, err := conn.ReadMessage()
@@ -88,6 +98,8 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 			conn.Close()
 			return
 		}
+
+		conn.SetReadLimit(wsClientReadLimit)
 
 		// Switch to heartbeat-driven read deadline. The pong handler bumps it
 		// each time the browser auto-replies to our pings; if the client dies

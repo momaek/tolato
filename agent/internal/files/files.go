@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,14 @@ const (
 // MaxReadBytes is the hard cap on a single read() response, to keep JSON
 // payload sizes sane. The client is responsible for chunking larger reads.
 const MaxReadBytes int64 = 1 << 20 // 1 MiB
+
+// A listing goes out as one frame, and the server drops the connection on a
+// frame over 32 MiB. A directory whose listing would come near that (hundreds
+// of thousands of files) is refused instead. A var only so tests can shrink it.
+var maxListBytes = 24 << 20
+
+// entryOverhead is the most one Entry takes as JSON besides its name.
+const entryOverhead = 110
 
 // Request is the decoded form of model.AgentFileOpPayload on the agent side.
 type Request struct {
@@ -93,8 +102,14 @@ func doList(path string) Response {
 	if err != nil {
 		return errResp(err)
 	}
-	out := make([]Entry, 0, len(entries))
+	// No more room than an accepted listing can need.
+	out := make([]Entry, 0, min(len(entries), maxListBytes/entryOverhead))
+	size := 0
 	for _, e := range entries {
+		name, _ := json.Marshal(e.Name())
+		if size += len(name) + entryOverhead; size > maxListBytes {
+			return errResp(fmt.Errorf("%s has too many entries to list (%d)", path, len(entries)))
+		}
 		info, err := e.Info()
 		if err != nil {
 			continue

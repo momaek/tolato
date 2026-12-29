@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os/exec"
@@ -9,7 +8,8 @@ import (
 	"time"
 )
 
-// CommandResult holds the result of a shell command execution.
+// CommandResult holds the result of a shell command execution. Stdout and
+// Stderr are bounded; see maxStreamOutput.
 type CommandResult struct {
 	ExitCode   int
 	Stdout     string
@@ -57,9 +57,9 @@ func (e *Executor) Execute(ctx context.Context, command string, timeout int) *Co
 	// keep us blocked indefinitely after the foreground command finishes.
 	cmd.WaitDelay = waitDelay
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout, stderr := newBoundedOutput(maxStreamOutput), newBoundedOutput(maxStreamOutput)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	start := time.Now()
 	err := cmd.Run()

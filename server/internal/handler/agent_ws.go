@@ -52,6 +52,10 @@ func preferredIP(agentIP, connPublicIP string) string {
 // may sit there without sending its register message.
 const registerWait = 30 * time.Second
 
+// registerReadLimit bounds the frames read before a node is registered, when
+// only a small register message is due. NodeManager.RegisterConn raises it.
+const registerReadLimit = 64 << 10
+
 // agentUpgrader is initialized by InitUpgraders with origin checking.
 var agentUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
@@ -184,6 +188,7 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		defer conn.Close()
+		conn.SetReadLimit(registerReadLimit)
 
 		// If reconnecting, send ack immediately and register connection
 		if existingNode != nil {

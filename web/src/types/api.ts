@@ -374,7 +374,6 @@ export interface SecuritySettings {
 export interface AgentSettings {
   heartbeat_interval: number
   command_timeout: number
-  output_max_lines: number
 }
 
 export interface ChatSettings {
@@ -488,6 +487,8 @@ export interface AuditLogItem {
   output_redacted: boolean
   stdout_digest?: OutputDigest
   stderr_digest?: OutputDigest
+  // command, stdout or stderr holds only its beginning; query by id for the rest.
+  truncated?: boolean
   duration_ms?: number
   confirmed: boolean
   source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli'

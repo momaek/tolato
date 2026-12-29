@@ -15,12 +15,19 @@ func BatchCreateMessages(messages []model.Message) error {
 	return DB.Create(&messages).Error
 }
 
-// ListMessagesByConversation returns all messages for a conversation ordered by seq.
-func ListMessagesByConversation(conversationID string) ([]model.Message, error) {
+// ListMessagesByConversation returns the last limit messages of a conversation,
+// oldest first. The limit applies in the query: tool results make messages
+// large, and a long conversation has far more of them than the caller wants.
+func ListMessagesByConversation(conversationID string, limit int) ([]model.Message, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	latest := DB.Model(&model.Message{}).
+		Where("conversation_id = ?", conversationID).
+		Order("seq DESC, id DESC").
+		Limit(limit)
 	var messages []model.Message
-	err := DB.Where("conversation_id = ?", conversationID).
-		Order("seq ASC").
-		Find(&messages).Error
+	err := DB.Table("(?) AS latest", latest).Order("seq ASC, id ASC").Find(&messages).Error
 	return messages, err
 }
 
