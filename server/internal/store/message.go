@@ -24,10 +24,10 @@ func ListMessagesByConversation(conversationID string, limit int) ([]model.Messa
 	}
 	latest := DB.Model(&model.Message{}).
 		Where("conversation_id = ?", conversationID).
-		Order("seq DESC").
+		Order("seq DESC, id DESC").
 		Limit(limit)
 	var messages []model.Message
-	err := DB.Table("(?) AS latest", latest).Order("seq ASC").Find(&messages).Error
+	err := DB.Table("(?) AS latest", latest).Order("seq ASC, id ASC").Find(&messages).Error
 	return messages, err
 }
 

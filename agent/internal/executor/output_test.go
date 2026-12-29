@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -54,6 +55,63 @@ func TestBoundedOutputDoesNotSplitCharacters(t *testing.T) {
 		_, _ = b.Write([]byte(strings.Repeat("界", 50)))
 		if got := b.String(); !utf8.ValidString(got) {
 			t.Errorf("max %d: invalid UTF-8: %q", max, got)
+		}
+	}
+}
+
+// The tail's ring can wrap inside the very character its start cuts in half, so
+// the cut must be right wherever the wrap falls.
+func TestBoundedOutputDoesNotSplitCharactersAcrossRingWrap(t *testing.T) {
+	kept := regexp.MustCompile(`(?s)^(.*)\n\.\.\. \[output truncated: (\d+) bytes in total, first (\d+) and last (\d+) kept\] \.\.\.\n(.*)$`)
+	wraps := map[int]bool{} // half - next, for the wraps close to the ring's end
+	for _, char := range []string{"é", "界", "😀", "a界", "x😀y"} {
+		for _, half := range []int{4, 5, 8, 9, 16} {
+			for count := 2*half/len(char) + 1; count < 4*half; count++ {
+				in := strings.Repeat(char, count)
+				for _, step := range []int{1, 2, 3, 5, 7, 18, len(in)} {
+					b := newBoundedOutput(2 * half)
+					for rest := in; rest != ""; {
+						k := min(step, len(rest))
+						_, _ = b.Write([]byte(rest[:k]))
+						rest = rest[k:]
+					}
+					if d := half - b.next; b.next > 0 && d <= 3 {
+						wraps[d] = true
+					}
+					got := b.String()
+					where := fmt.Sprintf("%d of %q, half %d, step %d", count, char, half, step)
+					if !utf8.ValidString(got) {
+						t.Fatalf("%s: invalid UTF-8: %q", where, got)
+					}
+					m := kept.FindStringSubmatch(got)
+					if m == nil {
+						t.Fatalf("%s: no marker in %q", where, got)
+					}
+					if m[2] != fmt.Sprint(len(in)) || m[3] != fmt.Sprint(len(m[1])) || m[4] != fmt.Sprint(len(m[5])) {
+						t.Fatalf("%s: marker miscounts: %q", where, got)
+					}
+					// Nothing but the cut character may be missing.
+					if !strings.HasPrefix(in, m[1]) || !strings.HasSuffix(in, m[5]) || half-len(m[1]) > 3 || half-len(m[5]) > 3 {
+						t.Fatalf("%s: lost more than the cut character: %q", where, got)
+					}
+				}
+			}
+		}
+	}
+	for d := 1; d <= 3; d++ {
+		if !wraps[d] {
+			t.Errorf("no case wrapped %d bytes before the end of the ring", d)
+		}
+	}
+}
+
+func TestBoundedOutputToleratesTinyLimits(t *testing.T) {
+	for limit := -1; limit < 4; limit++ {
+		b := newBoundedOutput(limit)
+		_, _ = b.Write([]byte("some"))
+		_, _ = b.Write([]byte(" output 界"))
+		if got := b.String(); !utf8.ValidString(got) || !strings.Contains(got, "15 bytes in total") {
+			t.Errorf("limit %d: %q", limit, got)
 		}
 	}
 }

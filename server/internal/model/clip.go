@@ -7,18 +7,19 @@ import (
 	"unicode/utf8"
 )
 
-// ClipOutput returns s if it is at most max bytes long. Otherwise it returns
-// the first and last max/2 bytes around a marker with the length and sha256 of
+// ClipOutput returns s if it is at most limit bytes long. Otherwise it returns
+// the first and last limit/2 bytes around a marker with the length and sha256 of
 // all of s, enough to recognize the original should it turn up elsewhere.
 //
 // Those describe s as this server received it: the agent bounds command output
 // too, and s may already carry the agent's own marker.
-func ClipOutput(s string, max int) string {
-	if len(s) <= max {
+func ClipOutput(s string, limit int) string {
+	limit = max(limit, 0)
+	if len(s) <= limit {
 		return s
 	}
 	// Cut between characters: PostgreSQL refuses text that is not valid UTF-8.
-	head, tail := max/2, len(s)-max/2
+	head, tail := limit/2, len(s)-limit/2
 	for head > 0 && !utf8.RuneStart(s[head]) {
 		head--
 	}

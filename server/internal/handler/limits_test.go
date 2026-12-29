@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -216,5 +217,57 @@ func TestFileUploadChunkPassesBodyLimit(t *testing.T) {
 	}
 	if n := <-got; n != len(data) {
 		t.Errorf("the agent received %d bytes of data, want %d", n, len(data))
+	}
+}
+
+// Asking for one row by id returns it in full, so it must be as closed to a
+// caller who may not see the node as the listing is.
+func TestAuditRowByIDRespectsNodeVisibility(t *testing.T) {
+	s := newSecretServer(t)
+	if err := store.DB.Create(&model.Node{ID: "visible", Name: "visible", AgentSecret: "visible-secret"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Create(&model.Grant{ID: "g", SubjectType: model.SubjectUser, SubjectID: "u-member",
+		ObjectType: model.ObjectNode, ObjectID: "visible", Level: model.LevelViewer}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]uint{}
+	for _, nodeID := range []string{"visible", testNode} {
+		output := "output of " + nodeID
+		row := &model.AuditLog{NodeID: nodeID, NodeName: nodeID, Command: "cat", Stdout: &output}
+		if err := store.CreateAuditLog(row); err != nil {
+			t.Fatal(err)
+		}
+		ids[nodeID] = row.ID
+	}
+
+	for _, tc := range []struct {
+		user, node string
+		want       int
+	}{
+		{"u-member", "visible", 1},
+		{"u-member", testNode, 0},
+		{"u-admin", testNode, 1},
+	} {
+		token, _, err := middleware.GenerateToken(&model.User{ID: tc.user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/audit-logs?id=%d", s.url, ids[tc.node]), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page struct {
+			Items []model.AuditLogItem `json:"items"`
+			Total int                  `json:"total"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&page)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || len(page.Items) != tc.want || page.Total != tc.want {
+			t.Errorf("%s asking for a row of %s: status %d, %d rows, total %d, %v; want %d",
+				tc.user, tc.node, resp.StatusCode, len(page.Items), page.Total, err, tc.want)
+		}
 	}
 }

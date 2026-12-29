@@ -15,7 +15,7 @@ import (
 // needs that limit raised first.
 const maxStreamOutput = 2 << 20
 
-// boundedOutput is an io.Writer that keeps the first and last max/2 bytes
+// boundedOutput is an io.Writer that keeps the first and last half bytes
 // written to it and counts the rest. It never fails or blocks, so the command
 // writing to it always runs to its end, however much it prints.
 //
@@ -29,8 +29,9 @@ type boundedOutput struct {
 	total int64
 }
 
-func newBoundedOutput(max int) *boundedOutput {
-	return &boundedOutput{half: max / 2}
+func newBoundedOutput(limit int) *boundedOutput {
+	// The ring needs room for at least one byte.
+	return &boundedOutput{half: max(limit/2, 1)}
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
@@ -76,7 +77,7 @@ func (b *boundedOutput) String() string {
 
 	// Don't leave half a character on either side of the cut.
 	head := trimPartialRuneEnd(b.head)
-	older = trimPartialRuneStart(older)
+	older, newer = trimPartialRuneStart(older, newer)
 	marker := fmt.Sprintf("\n... [output truncated: %d bytes in total, first %d and last %d kept] ...\n",
 		b.total, len(head), len(older)+len(newer))
 	sb.Grow(len(head) + len(marker) + len(older) + len(newer))
@@ -101,13 +102,26 @@ func trimPartialRuneEnd(p []byte) []byte {
 	return p
 }
 
-// trimPartialRuneStart drops the continuation bytes p starts with when they
-// are the end of a character whose beginning was cut off.
-func trimPartialRuneStart(p []byte) []byte {
-	for i := 0; i < utf8.UTFMax && i < len(p); i++ {
-		if utf8.RuneStart(p[i]) {
-			return p[i:]
+// trimPartialRuneStart drops the continuation bytes the text a+b starts with
+// when they are the end of a character whose beginning was cut off. The text
+// comes in two pieces because the ring can wrap inside that character. A run of
+// continuation bytes too long for one character was never UTF-8 and is kept.
+func trimPartialRuneStart(a, b []byte) ([]byte, []byte) {
+	n := 0
+	for ; n < len(a)+len(b); n++ {
+		if n == utf8.UTFMax {
+			return a, b
+		}
+		var c byte
+		if n < len(a) {
+			c = a[n]
+		} else {
+			c = b[n-len(a)]
+		}
+		if utf8.RuneStart(c) {
+			break
 		}
 	}
-	return p
+	k := min(n, len(a))
+	return a[k:], b[n-k:]
 }

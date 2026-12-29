@@ -115,9 +115,9 @@ func ListAuditLogsScoped(page, pageSize int, f AuditLogFilter, visibleNodeIDs []
 
 	// Pick the page by id first. Selecting the output in the same query could
 	// make the database read it for every matching row before sorting.
-	pageIDs := query.Select("id").Order("created_at DESC").Offset((page - 1) * pageSize).Limit(pageSize)
+	pageIDs := query.Select("id").Order("created_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize)
 	var logs []model.AuditLog
-	if err := DB.Select(columns).Where("id IN (?)", pageIDs).Order("created_at DESC").Find(&logs).Error; err != nil {
+	if err := DB.Select(columns).Where("id IN (?)", pageIDs).Order("created_at DESC, id DESC").Find(&logs).Error; err != nil {
 		return nil, 0, err
 	}
 	for i := range logs {

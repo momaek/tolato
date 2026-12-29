@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/momaek/tolato/server/internal/model"
 )
@@ -138,5 +139,47 @@ func TestListMessagesReturnsLatestInOrder(t *testing.T) {
 		if got := fmt.Sprint(ids); got != want {
 			t.Errorf("limit %d: %s, want %s", limit, got, want)
 		}
+	}
+}
+
+// Rows created in the same instant must neither repeat nor go missing between pages.
+func TestListingsBreakTies(t *testing.T) {
+	if err := InitDB(testSchema(t)); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	for i := range 6 {
+		if err := CreateAuditLog(&model.AuditLog{NodeID: "n", Command: fmt.Sprint(i), CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := ""
+	for page := 1; page <= 3; page++ {
+		rows, _, err := ListAuditLogs(page, 2, AuditLogFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			got += r.Command
+		}
+	}
+	if got != "543210" {
+		t.Errorf("audit pages returned rows %s, want 543210", got)
+	}
+
+	if err := DB.Create(&model.User{ID: "u", Username: "u", Role: model.RoleMember, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateConversation(&model.Conversation{ID: "c", UserID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"b", "c", "a"} {
+		if err := BatchCreateMessages([]model.Message{{ID: id, ConversationID: "c", Role: "user", Seq: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msgs, err := ListMessagesByConversation("c", 2)
+	if err != nil || len(msgs) != 2 || msgs[0].ID != "b" || msgs[1].ID != "c" {
+		t.Errorf("messages = %+v, %v; want b, c", msgs, err)
 	}
 }

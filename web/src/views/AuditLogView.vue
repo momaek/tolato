@@ -37,6 +37,9 @@ const page = ref(1)
 const totalPages = ref(1)
 const total = ref(0)
 const expandedRows = ref<Set<number>>(new Set())
+// Rows already fetched by id. One can stay truncated even so (recorded before
+// output was limited), and asking again would not bring more.
+const fullRows = new Set<number>()
 
 const searchQuery = ref('')
 const nodeFilter = ref('all')
@@ -122,6 +125,8 @@ async function fetchLogs() {
     totalPages.value = res.total_pages
     total.value = res.total
     expandedRows.value.clear()
+    fullRows.clear()
+    if (idFilter.value !== undefined) res.items.forEach((l) => fullRows.add(l.id))
     // A link to one row is a request to see it, output included.
     if (idFilter.value !== undefined && res.items.length === 1) {
       expandedRows.value.add(res.items[0].id)
@@ -138,18 +143,20 @@ function toggleRow(log: AuditLogItem) {
     expandedRows.value.delete(log.id)
   } else {
     expandedRows.value.add(log.id)
-    if (log.truncated) loadFullRow(log.id)
+    if (log.truncated && !fullRows.has(log.id)) loadFullRow(log.id)
   }
 }
 
 // A page of rows carries only the beginning of long output; one row asked for
 // by id comes with all that was recorded.
 async function loadFullRow(id: number) {
+  fullRows.add(id)
   try {
     const { items } = await getAuditLogs({ page: 1, page_size: 1, id })
     const i = logs.value.findIndex((l) => l.id === id)
     if (i >= 0 && items[0]) logs.value[i] = items[0]
   } catch {
+    fullRows.delete(id)
     toast.error(t('auditLog.failedToLoad'))
   }
 }
