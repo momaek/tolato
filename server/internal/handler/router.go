@@ -64,6 +64,24 @@ func (d *Deps) AuthenticateToken(tokenString string) (*model.User, error) {
 	return user, nil
 }
 
+// Request body limits. Bodies are decoded in memory, so none may be unbounded.
+const (
+	// Well above any settings form or command line (Linux caps a command
+	// passed to `sh -c` at 128 KiB).
+	maxBodyBytes = 1 << 20
+	// Callers without a credential get only what a login takes.
+	maxPublicBodyBytes = 64 << 10
+	// One chunk of a file transfer. `tolato cp` sends 512 KiB as base64 per
+	// request; other API clients may use larger chunks.
+	maxFileOpBodyBytes = 16 << 20
+)
+
+var routeBodyLimits = map[string]int64{
+	"/api/auth/login":         maxPublicBodyBytes,
+	"/api/auth/cli/exchange":  maxPublicBodyBytes,
+	"/api/v1/nodes/:id/files": maxFileOpBodyBytes,
+}
+
 // SetupRouter creates and configures the Gin router with all routes.
 func SetupRouter(deps *Deps) *gin.Engine {
 	r := gin.New()
@@ -87,6 +105,8 @@ func SetupRouter(deps *Deps) *gin.Engine {
 
 	// CORS middleware with origin whitelist
 	r.Use(corsMiddleware(deps.Config.Server.AllowedOrigins))
+
+	r.Use(middleware.BodyLimit(maxBodyBytes, routeBodyLimits))
 
 	api := r.Group("/api")
 

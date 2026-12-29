@@ -293,6 +293,10 @@ type AuditLog struct {
 	// the GIN index serves the audit page's exact-match filter.
 	Metadata  map[string]string `json:"metadata,omitempty" gorm:"type:jsonb;serializer:json;index:idx_audit_logs_metadata,type:gin"`
 	CreatedAt time.Time         `json:"created_at" gorm:"autoCreateTime;index;index:idx_audit_logs_node_time_id,priority:2"`
+
+	// Truncated is set by listings that returned only the beginning of
+	// Command, Stdout or Stderr. Not stored.
+	Truncated bool `json:"truncated,omitempty" gorm:"-"`
 }
 
 // OutputDigest stands in for a stream of command output that was not kept:
@@ -304,8 +308,9 @@ type OutputDigest struct {
 
 // DigestOutput summarizes s for an audit row that must not hold it.
 func DigestOutput(s string) *OutputDigest {
-	sum := sha256.Sum256([]byte(s))
-	return &OutputDigest{Bytes: len(s), SHA256: hex.EncodeToString(sum[:])}
+	h := sha256.New()
+	writeString(h, s)
+	return &OutputDigest{Bytes: len(s), SHA256: hex.EncodeToString(h.Sum(nil))}
 }
 
 // --- Core: Settings (key-value) ---

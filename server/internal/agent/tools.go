@@ -483,9 +483,10 @@ func (te *ToolExecutor) executeCommand(ctx context.Context, nodeID, command stri
 		return &model.ToolResultItem{Data: map[string]any{"error": errMsg}}
 	}
 
-	// Truncate output if needed
-	stdout := truncateOutput(result.Stdout, te.truncateLines)
-	stderr := truncateOutput(result.Stderr, te.truncateLines)
+	// Truncate output if needed. By bytes as well: a line can be any length,
+	// and this goes to the LLM, the browser and the conversation history.
+	stdout := model.ClipOutput(truncateOutput(result.Stdout, te.truncateLines), maxToolOutputBytes)
+	stderr := model.ClipOutput(truncateOutput(result.Stderr, te.truncateLines), maxToolOutputBytes)
 
 	// Write audit log
 	store.CreateAuditLog(&model.AuditLog{
@@ -528,24 +529,27 @@ func (te *ToolExecutor) executeUpdateAgent(ctx context.Context, nodeID string) *
 	}}
 }
 
+// maxToolOutputBytes caps each of stdout and stderr in a tool result.
+const maxToolOutputBytes = 256 << 10
+
 // truncateOutput keeps the first N/2 and last N/2 lines if total exceeds N.
+// It searches for the cuts instead of splitting into lines, which would take
+// 16 bytes of memory per line, however short.
 func truncateOutput(output string, maxLines int) string {
 	if maxLines <= 0 || output == "" {
 		return output
 	}
-	lines := strings.Split(output, "\n")
-	if len(lines) <= maxLines {
+	lines := strings.Count(output, "\n") + 1
+	if lines <= maxLines {
 		return output
 	}
-	half := maxLines / 2
-	head := lines[:half]
-	tail := lines[len(lines)-half:]
-	omitted := len(lines) - maxLines
-	result := make([]string, 0, maxLines+1)
-	result = append(result, head...)
-	result = append(result, fmt.Sprintf("\n... (%d lines omitted) ...\n", omitted))
-	result = append(result, tail...)
-	return strings.Join(result, "\n")
+	headEnd, tailStart := 0, len(output)
+	for range maxLines / 2 {
+		headEnd += strings.IndexByte(output[headEnd:], '\n') + 1
+		tailStart = strings.LastIndexByte(output[:tailStart], '\n')
+	}
+	// Both cuts keep the newline next to them.
+	return fmt.Sprintf("%s\n... (%d lines omitted) ...\n%s", output[:headEnd], lines-maxLines, output[tailStart:])
 }
 
 // ResultToJSON converts a ToolResultItem to a JSON string for LLM message content.

@@ -27,12 +27,12 @@ type termInbound struct {
 
 // TerminalWSHandler handles /ws/terminal connections from the browser.
 // Lifecycle:
-//   1. Upgrade
-//   2. First message: {type:"auth", payload:{token}}
-//   3. Next message:  {type:"open", payload:{node_id, cols, rows}}
-//   4. Bidirectional:
-//        browser -> input / resize / close / file_op
-//        server  -> output / exit / error / file_result
+//  1. Upgrade
+//  2. First message: {type:"auth", payload:{token}}
+//  3. Next message:  {type:"open", payload:{node_id, cols, rows}}
+//  4. Bidirectional:
+//     browser -> input / resize / close / file_op
+//     server  -> output / exit / error / file_result
 func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		conn, err := chatUpgrader.Upgrade(c.Writer, c.Request, nil)
@@ -43,6 +43,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 		defer conn.Close()
 
 		// --- Auth (mirror chat_ws) ---
+		conn.SetReadLimit(wsAuthReadLimit)
 		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
@@ -66,6 +67,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		username := user.Username
+		conn.SetReadLimit(wsClientReadLimit)
 		_ = conn.SetReadDeadline(time.Time{})
 		_ = writeTerm(conn, model.WSTermTypeAuthOK, nil)
 
@@ -75,7 +77,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		var openEnv struct {
-			Type    string                `json:"type"`
+			Type    string                  `json:"type"`
 			Payload model.WSTermOpenPayload `json:"payload"`
 		}
 		if err := json.Unmarshal(raw, &openEnv); err != nil || openEnv.Type != model.WSTermTypeOpen {
@@ -246,14 +248,14 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 		dur := int64(time.Since(startedAt).Seconds())
 		ec := exitCode
 		_ = store.CreateAuditLog(&model.AuditLog{
-			NodeID:   nodeID,
-			NodeName: nodeName,
-			UserID:   user.ID,
-			Actor:    username,
-			Command:  "[terminal session closed]",
-			ExitCode: &ec,
+			NodeID:     nodeID,
+			NodeName:   nodeName,
+			UserID:     user.ID,
+			Actor:      username,
+			Command:    "[terminal session closed]",
+			ExitCode:   &ec,
 			DurationMS: func() *int64 { v := dur * 1000; return &v }(),
-			Source:   "terminal",
+			Source:     "terminal",
 		})
 	}
 }

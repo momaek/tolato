@@ -17,8 +17,8 @@ type LoopRunner struct {
 	llmClient      *llm.Client
 	toolExecutor   *ToolExecutor
 	promptBuilder  *PromptBuilder
-	eventCh        chan<- any    // output events to WS handler
-	confirmCh      chan bool     // receives confirm/reject from user
+	eventCh        chan<- any // output events to WS handler
+	confirmCh      chan bool  // receives confirm/reject from user
 	maxRounds      int
 	contextRounds  int
 
@@ -352,26 +352,12 @@ func (lr *LoopRunner) send(ctx context.Context, evt any) bool {
 }
 
 func (lr *LoopRunner) loadHistory() ([]llm.ChatMessage, error) {
-	dbMsgs, err := store.ListMessagesByConversation(lr.conversationID)
+	// Trim to contextRounds (keep last N*2 messages approximately)
+	dbMsgs, err := store.ListMessagesByConversation(lr.conversationID, lr.contextRounds*2)
 	if err != nil {
 		return nil, err
 	}
-
-	// Trim to contextRounds (keep last N*2 messages approximately)
-	maxMsgs := lr.contextRounds * 2
-	if len(dbMsgs) > maxMsgs {
-		start := len(dbMsgs) - maxMsgs
-		// A "tool" message must be preceded by the assistant message whose
-		// tool_calls it answers. If the trim boundary lands inside a tool-call
-		// sequence, the parent assistant gets dropped and the LLM rejects the
-		// orphaned tool result ("Messages with role 'tool' must be a response
-		// to a preceding message with 'tool_calls'"). Skip any leading tool
-		// messages so the window starts on a clean boundary.
-		for start < len(dbMsgs) && dbMsgs[start].Role == "tool" {
-			start++
-		}
-		dbMsgs = dbMsgs[start:]
-	}
+	dbMsgs = dropOrphanedToolResults(dbMsgs)
 
 	messages := make([]llm.ChatMessage, 0, len(dbMsgs))
 	for _, m := range dbMsgs {
@@ -395,6 +381,19 @@ func (lr *LoopRunner) loadHistory() ([]llm.ChatMessage, error) {
 		messages = append(messages, msg)
 	}
 	return messages, nil
+}
+
+// dropOrphanedToolResults skips the "tool" messages a trimmed history starts
+// with. A "tool" message must be preceded by the assistant message whose
+// tool_calls it answers. If the trim boundary lands inside a tool-call
+// sequence, the parent assistant gets dropped and the LLM rejects the orphaned
+// tool result ("Messages with role 'tool' must be a response to a preceding
+// message with 'tool_calls'").
+func dropOrphanedToolResults(msgs []model.Message) []model.Message {
+	for len(msgs) > 0 && msgs[0].Role == "tool" {
+		msgs = msgs[1:]
+	}
+	return msgs
 }
 
 func (lr *LoopRunner) emitError(ctx context.Context, message string) {

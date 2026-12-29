@@ -142,7 +142,6 @@ const secSaving = ref(false)
 const agent = ref<AgentSettings>({
   heartbeat_interval: 30,
   command_timeout: 60,
-  output_max_lines: 1000,
 })
 const agentSaving = ref(false)
 
@@ -939,11 +938,6 @@ function closeCreateDialog() {
           <div class="space-y-2">
             <label class="text-sm font-medium">{{ $t('settings.agent.commandTimeout') }}</label>
             <Input v-model.number="agent.command_timeout" type="number" :min="5" :max="600" />
-          </div>
-
-          <div class="space-y-2">
-            <label class="text-sm font-medium">{{ $t('settings.agent.outputMaxLines') }}</label>
-            <Input v-model.number="agent.output_max_lines" type="number" :min="100" :max="10000" />
           </div>
         </div>
 

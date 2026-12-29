@@ -413,7 +413,6 @@ type SecuritySettings struct {
 type AgentSettings struct {
 	HeartbeatInterval int `json:"heartbeat_interval"` // seconds, default 30
 	CommandTimeout    int `json:"command_timeout"`    // seconds, default 60
-	OutputMaxLines    int `json:"output_max_lines"`   // default 10000
 }
 
 // GET/PUT /api/settings/chat
@@ -543,12 +542,15 @@ type AuditLogItem struct {
 	Stderr   *string `json:"stderr,omitempty"`
 	// OutputRedacted means the caller kept stdout/stderr out of the log; the
 	// digests are what is left of them.
-	OutputRedacted bool              `json:"output_redacted"`
-	StdoutDigest   *OutputDigest     `json:"stdout_digest,omitempty"`
-	StderrDigest   *OutputDigest     `json:"stderr_digest,omitempty"`
-	DurationMS     *int64            `json:"duration_ms,omitempty"`
-	Confirmed      bool              `json:"confirmed"`
-	Source         string            `json:"source"` // webui, terminal, api, cli
-	Metadata       map[string]string `json:"metadata,omitempty"`
-	CreatedAt      time.Time         `json:"created_at"`
+	OutputRedacted bool          `json:"output_redacted"`
+	StdoutDigest   *OutputDigest `json:"stdout_digest,omitempty"`
+	StderrDigest   *OutputDigest `json:"stderr_digest,omitempty"`
+	// Truncated means command, stdout or stderr holds only its beginning.
+	// Listing with ?id=<id> returns that one row in full.
+	Truncated  bool              `json:"truncated,omitempty"`
+	DurationMS *int64            `json:"duration_ms,omitempty"`
+	Confirmed  bool              `json:"confirmed"`
+	Source     string            `json:"source"` // webui, terminal, api, cli
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	CreatedAt  time.Time         `json:"created_at"`
 }

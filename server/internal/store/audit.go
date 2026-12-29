@@ -2,14 +2,42 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/momaek/tolato/server/internal/model"
 	"gorm.io/gorm"
 )
 
-// CreateAuditLog creates a new audit log entry.
+// What one audit row may hold, in bytes. Longer values keep their two ends
+// around a marker with the original length and sha256 (model.ClipOutput).
+const (
+	maxAuditOutput = 1 << 20
+	// The longest command Linux lets the agent pass to `sh -c`; a longer one
+	// can only have failed.
+	maxAuditCommand = 128 << 10
+)
+
+// How much of command, stdout and stderr a query returns, in characters. A page
+// of rows gets previews. A query for one row by id gets all of it: the limit is
+// above anything CreateAuditLog writes and only cuts rows that predate it.
+const (
+	auditPreviewChars = 8 << 10
+	auditDetailChars  = maxAuditOutput + 4<<10
+)
+
+// CreateAuditLog creates a new audit log entry, clipping oversized fields.
 func CreateAuditLog(log *model.AuditLog) error {
+	log.Command = model.ClipOutput(log.Command, maxAuditCommand)
+	for _, output := range []**string{&log.Stdout, &log.Stderr} {
+		// Repoint rather than write through: the caller still needs the original.
+		if *output != nil && len(**output) > maxAuditOutput {
+			clipped := model.ClipOutput(**output, maxAuditOutput)
+			*output = &clipped
+		}
+	}
+
 	// Coordinate per-node commit order with polling watermarks. A sequence ID
 	// alone is not a commit watermark: another transaction can commit a larger
 	// ID while this insert is still in flight. Transaction-scoped locks work
@@ -33,7 +61,8 @@ type AuditLogFilter struct {
 	Metadata map[string]string
 }
 
-// ListAuditLogs returns paginated audit logs with optional filters.
+// ListAuditLogs returns paginated audit logs with optional filters. Rows whose
+// command or output was cut short have Truncated set; filter by ID for the rest.
 func ListAuditLogs(page, pageSize int, f AuditLogFilter) ([]model.AuditLog, int64, error) {
 	return ListAuditLogsScoped(page, pageSize, f, nil, true)
 }
@@ -75,8 +104,64 @@ func ListAuditLogsScoped(page, pageSize int, f AuditLogFilter, visibleNodeIDs []
 		return nil, 0, err
 	}
 
+	limit := auditPreviewChars
+	if f.ID != nil {
+		limit = auditDetailChars
+	}
+	columns, err := auditColumns(limit)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// Pick the page by id first. Selecting the output in the same query could
+	// make the database read it for every matching row before sorting.
+	pageIDs := query.Select("id").Order("created_at DESC").Offset((page - 1) * pageSize).Limit(pageSize)
 	var logs []model.AuditLog
-	offset := (page - 1) * pageSize
-	err := query.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&logs).Error
-	return logs, total, err
+	if err := DB.Select(columns).Where("id IN (?)", pageIDs).Order("created_at DESC").Find(&logs).Error; err != nil {
+		return nil, 0, err
+	}
+	for i := range logs {
+		l := &logs[i]
+		for _, s := range []*string{&l.Command, l.Stdout, l.Stderr} {
+			if s != nil && cutToChars(s, limit) {
+				l.Truncated = true
+			}
+		}
+	}
+	return logs, total, nil
+}
+
+// auditColumns lists every column of audit_logs, with the unbounded ones cut
+// down in the database so that a huge value never reaches this process. They
+// come back one character over limit if there was more; see cutToChars.
+func auditColumns(limit int) ([]string, error) {
+	stmt := &gorm.Statement{DB: DB}
+	if err := stmt.Parse(&model.AuditLog{}); err != nil {
+		return nil, err
+	}
+	columns := make([]string, 0, len(stmt.Schema.DBNames))
+	for _, name := range stmt.Schema.DBNames {
+		switch name {
+		case "command", "stdout", "stderr":
+			name = fmt.Sprintf("SUBSTR(%s, 1, %d) AS %s", name, limit+1, name)
+		}
+		columns = append(columns, name)
+	}
+	return columns, nil
+}
+
+// cutToChars shortens *s to limit characters and reports whether it had to.
+func cutToChars(s *string, limit int) bool {
+	if len(*s) <= limit || utf8.RuneCountInString(*s) <= limit {
+		return false
+	}
+	n := 0
+	for i := range *s {
+		if n == limit {
+			*s = (*s)[:i]
+			break
+		}
+		n++
+	}
+	return true
 }

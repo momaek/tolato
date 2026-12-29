@@ -133,11 +133,24 @@ async function fetchLogs() {
   }
 }
 
-function toggleRow(id: number) {
-  if (expandedRows.value.has(id)) {
-    expandedRows.value.delete(id)
+function toggleRow(log: AuditLogItem) {
+  if (expandedRows.value.has(log.id)) {
+    expandedRows.value.delete(log.id)
   } else {
-    expandedRows.value.add(id)
+    expandedRows.value.add(log.id)
+    if (log.truncated) loadFullRow(log.id)
+  }
+}
+
+// A page of rows carries only the beginning of long output; one row asked for
+// by id comes with all that was recorded.
+async function loadFullRow(id: number) {
+  try {
+    const { items } = await getAuditLogs({ page: 1, page_size: 1, id })
+    const i = logs.value.findIndex((l) => l.id === id)
+    if (i >= 0 && items[0]) logs.value[i] = items[0]
+  } catch {
+    toast.error(t('auditLog.failedToLoad'))
   }
 }
 
@@ -230,7 +243,7 @@ function formatTime(iso: string) {
           <template v-for="log in logs" :key="log.id">
             <TableRow
               class="cursor-pointer"
-              @click="toggleRow(log.id)"
+              @click="toggleRow(log)"
             >
               <TableCell class="w-8 px-2">
                 <ChevronDown
@@ -296,6 +309,9 @@ function formatTime(iso: string) {
                   <div v-if="log.stderr" class="mt-2 whitespace-pre-wrap break-all" style="color: var(--color-error-foreground)">
                     <div class="mb-1 text-[10px] font-sans font-medium" style="color: var(--muted-foreground)">{{ $t('auditLog.stderr') }}</div>
                     {{ log.stderr }}
+                  </div>
+                  <div v-if="log.truncated" class="mt-2 font-sans" style="color: var(--muted-foreground)">
+                    {{ $t('auditLog.truncated') }}
                   </div>
                   <div v-if="log.output_redacted">
                     <div class="mb-1 font-sans" style="color: var(--muted-foreground)">{{ $t('auditLog.outputRedacted') }}</div>

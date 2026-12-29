@@ -45,6 +45,17 @@ var (
 	agentWriteWait  = 10 * time.Second
 )
 
+// agentReadLimit is the largest frame accepted from an agent. Frames are read
+// into memory whole and then decoded, so without a limit one oversized command
+// result takes the server down with it.
+//
+// It has to stay above everything an agent legitimately sends. The largest are
+// a command result (2 MiB each of stdout and stderr, up to six times that as
+// JSON), a metrics snapshot (see acceptNodeMetrics) and a directory listing
+// (24 MiB). A larger frame costs the agent its connection: requests in flight
+// fail at once and the agent reconnects. A var only so tests can shrink it.
+var agentReadLimit int64 = 32 << 20
+
 // ErrRequestTimeout means the agent stayed connected but did not answer.
 var ErrRequestTimeout = errors.New("request timed out")
 
@@ -236,6 +247,8 @@ func (ac *AgentConn) run() {
 		if err != nil {
 			var ne net.Error
 			switch {
+			case errors.Is(err, websocket.ErrReadLimit):
+				log.Printf("[agent_router] node=%s sent a frame over %d bytes, closing", ac.NodeID, agentReadLimit)
 			case errors.As(err, &ne) && ne.Timeout():
 				log.Printf("[agent_router] node=%s silent for %s (no frame, no pong), closing", ac.NodeID, agentPongWait)
 			case websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure):
@@ -342,6 +355,8 @@ func NewNodeManager() *NodeManager {
 // RegisterConn registers a new agent connection and starts its read loop.
 // Any existing connection for the same node is closed first.
 func (m *NodeManager) RegisterConn(nodeID string, conn *websocket.Conn, setup ...func(*AgentConn)) *AgentConn {
+	conn.SetReadLimit(agentReadLimit)
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
