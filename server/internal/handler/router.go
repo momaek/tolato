@@ -32,7 +32,7 @@ type Deps struct {
 	GeoIP       *geoip.Service     // may be nil when geoip is disabled
 	Notifier    *notify.Dispatcher // node offline/online notifications
 	OIDC        *auth.OIDCManager  // caches the discovered SSO provider
-	TOTP        *auth.SecondFactor // the second step of every password login
+	TOTP        *auth.SecondFactor // the second step of every login
 	Sockets     *SocketRegistry    // live browser sockets; SetupRouter fills it in if nil
 	Version     string             // server build version (e.g. "v0.8.10"), "dev" in local builds
 }
@@ -80,11 +80,12 @@ const (
 )
 
 var routeBodyLimits = map[string]int64{
-	"/api/auth/login":         maxPublicBodyBytes,
-	"/api/auth/cli/exchange":  maxPublicBodyBytes,
-	"/api/auth/totp/verify":   maxPublicBodyBytes,
-	"/api/auth/totp/enroll":   maxPublicBodyBytes,
-	"/api/v1/nodes/:id/files": maxFileOpBodyBytes,
+	"/api/auth/login":          maxPublicBodyBytes,
+	"/api/auth/cli/exchange":   maxPublicBodyBytes,
+	"/api/auth/totp/verify":    maxPublicBodyBytes,
+	"/api/auth/totp/enroll":    maxPublicBodyBytes,
+	"/api/auth/oidc/challenge": maxPublicBodyBytes,
+	"/api/v1/nodes/:id/files":  maxFileOpBodyBytes,
 }
 
 // SetupRouter creates and configures the Gin router with all routes.
@@ -125,16 +126,17 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	// Each login attempt costs a bcrypt comparison, and each correct one can push
 	// out the user's oldest open challenge, so attempts are limited per address.
 	api.POST("/auth/login", middleware.RateLimit(20, time.Minute), LoginHandler(deps))
-	// The second step of a password login. Public because there is no session
-	// yet; what authorizes the caller is the challenge token that a correct
-	// password earned. The limiter is on top of the per-challenge and per-user
-	// failure counts in auth.SecondFactor.
+	// The second step of a login. Public because there is no session yet; what
+	// authorizes the caller is the challenge token that a correct password or a
+	// completed single sign-on earned. The limiter is on top of the per-challenge
+	// and per-user failure counts in auth.SecondFactor.
 	codeLimit := middleware.RateLimit(30, time.Minute)
 	api.POST("/auth/totp/verify", codeLimit, VerifyTOTP(deps))
 	api.POST("/auth/totp/enroll", codeLimit, EnrollTOTP(deps))
 	api.GET("/auth/oidc/status", OIDCStatus(deps))
 	api.GET("/auth/oidc/login", OIDCLogin(deps))
 	api.GET("/auth/oidc/callback", OIDCCallback(deps))
+	api.POST("/auth/oidc/challenge", codeLimit, OIDCChallenge(deps))
 
 	// CLI login: the exchange is public because the caller is a `tolato auth
 	// login` that has no credential yet. Its authorization to be here is the

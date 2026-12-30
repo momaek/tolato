@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/momaek/tolato/server/internal/middleware"
@@ -15,7 +16,7 @@ import (
 // The web home page walks a new user through two steps — get a node online,
 // then hand Tolato to their own coding agent — and greys out chat until an LLM
 // is configured. Node visibility already comes from /nodes; this answers the
-// two questions the browser can't: has this user ever finished a CLI login,
+// two questions the browser can't: does this user have a working CLI login,
 // and can chat actually run. Both are booleans, so a member learns nothing
 // about the LLM config beyond whether chat will work.
 func Onboarding(deps *Deps) gin.HandlerFunc {
@@ -27,7 +28,7 @@ func Onboarding(deps *Deps) gin.HandlerFunc {
 		}
 		cliConnected := false
 		for _, k := range keys {
-			if k.Status == "active" && isCLIKeyName(k.Name) {
+			if k.Status == "active" && !k.Expired(time.Now()) && isCLIKeyName(k.Name) {
 				cliConnected = true
 				break
 			}

@@ -45,6 +45,18 @@ func APIKeyAuth() gin.HandlerFunc {
 			return
 		}
 
+		now := time.Now()
+		if key.Expired(now) {
+			// Told apart from a revoked key, because the fix is different. Only
+			// someone holding the key gets to see this.
+			c.AbortWithStatusJSON(http.StatusUnauthorized, model.ErrorResponse{
+				Error: "api_key_expired",
+				Message: "this API key expired on " + key.ExpiresAt.UTC().Format("2006-01-02 15:04") +
+					" UTC; run `tolato auth login` or create a new one under Settings → API Keys",
+			})
+			return
+		}
+
 		// A key acts as its owner, so it can never outlive or outrank that
 		// account: disabling a user immediately kills every key they issued.
 		owner, err := store.GetUserByID(key.OwnerUserID)
@@ -57,7 +69,6 @@ func APIKeyAuth() gin.HandlerFunc {
 		}
 
 		// Update last_used_at
-		now := time.Now()
 		store.UpdateAPIKey(key.ID, map[string]any{"last_used_at": &now})
 
 		c.Set("api_key_id", key.ID)

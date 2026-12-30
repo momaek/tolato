@@ -498,23 +498,6 @@ func TestAdminUserChangesEndSessions(t *testing.T) {
 	}
 }
 
-func TestSSOAdoptionDropsLocalSecondFactor(t *testing.T) {
-	s := newTOTPServer(t)
-	s.enrolled("bob")
-	if err := store.UpdateUser("u-bob", map[string]any{"email": "bob@example.com"}); err != nil {
-		t.Fatal(err)
-	}
-	u, err := auth.ResolveOIDCUser(&auth.OIDCIdentity{Subject: "sub-1", Email: "bob@example.com", EmailVerified: true}, model.OIDCSettings{})
-	if err != nil || u.ID != "u-bob" || u.AuthSource != model.AuthSourceOIDC || u.PasswordHash != "" {
-		t.Fatalf("adopted user: %+v %v", u, err)
-	}
-	totp, err := store.GetUserTOTP(store.DB, "u-bob")
-	codes, _ := store.CountRecoveryCodes("u-bob")
-	if err != nil || totp != nil || codes != 0 {
-		t.Errorf("left behind: totp=%v codes=%d %v", totp, codes, err)
-	}
-}
-
 func TestTOTP_ChallengesExpireWithTimeAndPassword(t *testing.T) {
 	s := newTOTPServer(t)
 	ch := s.login("bob")
@@ -550,8 +533,9 @@ func TestTOTP_AdminReset(t *testing.T) {
 	defer srv.Close()
 	_, admin, _ := s.enrolled("root")
 	secret, bob, _ := s.enrolled("bob")
+	tomorrow := time.Now().Add(24 * time.Hour)
 	if err := store.CreateAPIKey(&model.APIKey{ID: "k", Name: "k", OwnerUserID: "u-bob", KeyHash: middleware.HashAPIKey("tlat_k"),
-		Permission: model.APIKeyReadonly, Status: "active"}); err != nil {
+		Permission: model.APIKeyReadonly, Status: "active", ExpiresAt: &tomorrow}); err != nil {
 		t.Fatal(err)
 	}
 	sockets := map[string]*websocket.Conn{}
@@ -565,7 +549,7 @@ func TestTOTP_AdminReset(t *testing.T) {
 	verifier := "a-verifier-that-never-leaves-the-cli-process"
 	sum := sha256.Sum256([]byte(verifier))
 	cli := s.call("POST", "/api/auth/cli/authorize", bob, gin.H{"redirect_uri": "http://127.0.0.1:5000/callback",
-		"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:])}).want(t, 200, "")
+		"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "expires_in_days": 30}).want(t, 200, "")
 	pending := s.login("bob")
 
 	s.call("POST", "/api/users/u-root/reset-totp", bob, nil).want(t, 403, "forbidden")
@@ -666,15 +650,8 @@ func TestTOTP_RebindAndNewRecoveryCodes(t *testing.T) {
 	s.call("DELETE", "/api/auth/totp", done.Token, nil).want(t, 404, "")
 }
 
-func TestTOTP_OtherWaysInStillWork(t *testing.T) {
+func TestTOTP_OldSessionsAndCLILogin(t *testing.T) {
 	s := newTOTPServer(t)
-	// Single sign-on: no second factor of ours, whether or not one is enrolled.
-	oidc, _, err := middleware.GenerateToken(&model.User{ID: "u-bob"}, middleware.AuthMethodOIDC)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.call("GET", "/api/auth/me", oidc, nil).want(t, 200, "")
-
 	// A session from before the upgrade may rest on a password alone.
 	legacy, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": "u-bob", "username": "bob", "role": "member", "iss": "tolato",
 		"exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(middleware.JWTSecret))
@@ -688,7 +665,7 @@ func TestTOTP_OtherWaysInStillWork(t *testing.T) {
 	verifier := "a-verifier-that-never-leaves-the-cli-process"
 	sum := sha256.Sum256([]byte(verifier))
 	cli := s.call("POST", "/api/auth/cli/authorize", token, gin.H{"redirect_uri": "http://127.0.0.1:5000/callback",
-		"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:])}).want(t, 200, "")
+		"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "expires_in_days": 30}).want(t, 200, "")
 	r := s.call("POST", "/api/auth/cli/exchange", "", gin.H{"code": cli.Code, "code_verifier": verifier}).want(t, 200, "")
 	var key struct {
 		APIKey string `json:"api_key"`

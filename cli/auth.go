@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -137,6 +138,10 @@ func runAuthLogin(profile string, args []string) error {
 
 	fmt.Printf("Authorized as %q (%s) on profile %q.\nKey written to %s\n",
 		granted.Name, granted.Permission, name, configPath())
+	if granted.ExpiresAt != nil { // absent from servers that predate key expiry
+		fmt.Printf("The key expires on %s; run `tolato auth login` again then.\n",
+			granted.ExpiresAt.Local().Format("2006-01-02 15:04"))
+	}
 	if !existed && len(file.Profiles) > 1 {
 		fmt.Printf("Profile %q is now current. Use `tolato profile use <name>` or --profile to switch.\n", name)
 	}
@@ -220,6 +225,11 @@ func runAuthLogout(profile string, args []string) error {
 	// Revoke before forgetting. Deleting only the local copy would leave a live
 	// credential on the server that nobody is tracking any more.
 	revokeErr := newClient(cfg).RevokeOwnKey(ctx)
+	outcome := "revoked"
+	var apiErr *apiError
+	if errors.As(revokeErr, &apiErr) && apiErr.Code == "api_key_expired" {
+		revokeErr, outcome = nil, "already expired" // as dead as revoking would make it
+	}
 
 	// Only this profile's key goes. The URL stays so logging back in needs no
 	// --url, and the other profiles are none of this command's business.
@@ -236,10 +246,10 @@ func runAuthLogout(profile string, args []string) error {
 		return fmt.Errorf("local key removed, but revoking it on the server failed: %w", revokeErr)
 	}
 	if active == "" {
-		fmt.Println("Key revoked. It came from the environment, so there is nothing to remove locally — unset TOLATO_API_KEY.")
+		fmt.Printf("Key %s. It came from the environment, so there is nothing to remove locally — unset TOLATO_API_KEY.\n", outcome)
 		return nil
 	}
-	fmt.Printf("Key for profile %q revoked and removed from %s\n", active, configPath())
+	fmt.Printf("Key for profile %q (%s) removed from %s\n", active, outcome, configPath())
 	return nil
 }
 
@@ -297,9 +307,10 @@ func awaitCallback(ln net.Listener, state string) (string, error) {
 }
 
 type grantedKey struct {
-	APIKey     string `json:"api_key"`
-	Name       string `json:"name"`
-	Permission string `json:"permission"`
+	APIKey     string     `json:"api_key"`
+	Name       string     `json:"name"`
+	Permission string     `json:"permission"`
+	ExpiresAt  *time.Time `json:"expires_at"`
 }
 
 // exchangeCode trades the one-time code for the key. Deliberately a plain POST

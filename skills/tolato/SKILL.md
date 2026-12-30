@@ -54,9 +54,12 @@ is only needed the first time. `tolato auth status` reports which server and
 profile are in play and whether the key still works; `tolato auth logout`
 revokes the key server-side and removes it locally.
 
+Keys expire, after a time the user picks on the consent screen. When a command
+fails with "this API key expired", log in again the same way.
+
 You can run this one yourself — the key never reaches your output. On success
-the command prints the granted name, permission and config path, and nothing
-else; `auth status` masks the key too. Two conditions come with it:
+the command prints the granted name, permission, config path and expiry, and
+nothing else; `auth status` masks the key too. Two conditions come with it:
 
 - **Say it is coming.** The command opens a browser and then blocks. Announce
   it first, or the user is staring at a terminal that looks hung.
@@ -67,7 +70,7 @@ else; `auth status` masks the key too. Two conditions come with it:
   start over.
 
 **The consent screen is theirs.** It is where they choose read-only or
-read-and-run, and a person has to be the one clicking it. Do not fill it in or
+read-and-run and how long the key lasts, and a person has to be the one clicking it. Do not fill it in or
 click through it on their behalf, even if you can drive a browser.
 
 The config file is `~/.config/tolato/config.yaml` on every platform, holding one

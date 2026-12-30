@@ -10,7 +10,7 @@ import FormError from '@/components/auth/FormError.vue'
 import RecoveryCodes from '@/components/auth/RecoveryCodes.vue'
 import TotpEnroll from '@/components/auth/TotpEnroll.vue'
 import TotpVerify from '@/components/auth/TotpVerify.vue'
-import { getOIDCStatus, login } from '@/services/api'
+import { getOIDCStatus, login, takeOIDCChallenge } from '@/services/api'
 import { useAppStore } from '@/stores/app'
 import { errorCode, secondFactorError } from '@/lib/secondFactor'
 import type { LoginChallenge, LoginResponse } from '@/types/api'
@@ -60,30 +60,24 @@ const SSO_ERRORS: Record<string, string> = {
 }
 
 /**
- * Completes an SSO round trip. The server hands the token back in the URL
- * fragment — fragments never reach a server, so the token stays out of access
- * logs and the Referer header. We consume it and wipe the hash immediately so
- * it doesn't linger in browser history.
+ * Picks up where the identity provider left off. Its word earns the same thing
+ * a correct password does: a challenge for the second step.
  */
-async function consumeSSOFragment(): Promise<boolean> {
-  const hash = window.location.hash.replace(/^#/, '')
-  if (!hash) return false
-
-  const params = new URLSearchParams(hash)
-  const token = params.get('token')
-  if (!token) return false
-
-  history.replaceState(null, '', window.location.pathname)
+async function resumeSSO() {
   ssoReturning.value = true
   try {
-    await appStore.adoptToken(token)
-    const parked = safeRedirect(sessionStorage.getItem(POST_LOGIN_KEY))
-    sessionStorage.removeItem(POST_LOGIN_KEY)
-    router.replace(parked ?? '/')
-    return true
-  } catch {
-    error.value = t('login.sso.errorFailed')
-    return false
+    challenge.value = await takeOIDCChallenge()
+  } catch (err) {
+    switch (errorCode(err)) {
+      case 'challenge_invalid':
+        error.value = t('login.sso.errorState')
+        break
+      case 'rate_limited':
+        error.value = secondFactorError(err)
+        break
+      default:
+        error.value = t('login.sso.errorFailed')
+    }
   } finally {
     ssoReturning.value = false
   }
@@ -92,21 +86,26 @@ async function consumeSSOFragment(): Promise<boolean> {
 function startSSO() {
   const target = safeRedirect(route.query.redirect)
   if (target) sessionStorage.setItem(POST_LOGIN_KEY, target)
+  else sessionStorage.removeItem(POST_LOGIN_KEY)
   // A full navigation, not fetch: the browser has to follow the redirect to
   // the identity provider and carry the state cookie back.
   window.location.href = '/api/auth/oidc/login'
 }
 
 onMounted(async () => {
-  if (await consumeSSOFragment()) return
-
-  const code = route.query.sso_error
+  const { sso, sso_error: code, ...rest } = route.query
+  if (sso !== undefined || code !== undefined) {
+    // Back from SSO, successfully or not. Put the destination back where every
+    // way of finishing the login looks for it, or a retry would strand a CLI
+    // login on the home page.
+    const parked = safeRedirect(sessionStorage.getItem(POST_LOGIN_KEY))
+    sessionStorage.removeItem(POST_LOGIN_KEY)
+    await router.replace({ query: parked ? { ...rest, redirect: parked } : rest })
+  }
   if (typeof code === 'string') {
     error.value = t(SSO_ERRORS[code] ?? 'login.sso.errorFailed')
-    // Keep ?redirect= — clearing the whole query would strip the destination
-    // the guard put there, stranding a CLI login on a failed SSO attempt.
-    const { sso_error: _dropped, ...rest } = route.query
-    router.replace({ query: rest })
+  } else if (sso !== undefined) {
+    await resumeSSO()
   }
 
   try {
@@ -116,11 +115,11 @@ onMounted(async () => {
   }
 })
 
-// --- Password sign-in ---
+// --- Password sign-in, and the second step ---
 //
-// The password earns a challenge; a code (or enrolling an authenticator) turns
-// that into a session. Until the last step nothing is stored, so a reload just
-// starts over.
+// The password, or SSO, earns a challenge; a code (or enrolling an
+// authenticator) turns that into a session. Until the last step nothing is
+// stored, so a reload just starts over.
 
 const challenge = ref<LoginChallenge | null>(null)
 /** The finished session, held back while its recovery codes are on screen. */
@@ -140,7 +139,7 @@ function handleEnrolled(res: LoginResponse) {
   session.value = res
 }
 
-function backToPassword(message = '') {
+function startOver(message = '') {
   challenge.value = null
   password.value = ''
   error.value = message
@@ -254,15 +253,15 @@ async function handleLogin() {
             :challenge-token="challenge.challenge_token"
             :enrollment="challenge.enrollment"
             @enrolled="handleEnrolled"
-            @expired="backToPassword"
+            @expired="startOver"
           />
           <TotpVerify
             v-else
             :challenge-token="challenge.challenge_token"
             @verified="finishLogin"
-            @expired="backToPassword"
+            @expired="startOver"
           />
-          <Button type="button" variant="ghost" size="sm" class="w-full" @click="backToPassword()">
+          <Button type="button" variant="ghost" size="sm" class="w-full" @click="startOver()">
             {{ $t('login.totp.back') }}
           </Button>
         </template>

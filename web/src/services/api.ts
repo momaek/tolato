@@ -145,6 +145,15 @@ export async function getOIDCStatus(): Promise<OIDCStatusResponse> {
   return res.data
 }
 
+/**
+ * Back from the identity provider: picks up the challenge for the second step.
+ * What proves the sign-on is an HttpOnly cookie, and it works once.
+ */
+export async function takeOIDCChallenge(): Promise<LoginChallenge> {
+  const res = await api.post<LoginChallenge>('/auth/oidc/challenge')
+  return res.data
+}
+
 export async function getOIDCSettings(): Promise<OIDCSettingsResponse> {
   const res = await api.get<OIDCSettingsResponse>('/settings/oidc')
   return res.data

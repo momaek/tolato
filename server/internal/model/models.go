@@ -336,13 +336,28 @@ const (
 )
 
 type APIKey struct {
-	ID          string     `json:"id" gorm:"primaryKey;type:text"`
-	Name        string     `json:"name" gorm:"type:text;not null"`
-	OwnerUserID string     `json:"owner_user_id" gorm:"type:text;not null;default:'';index"` // key acts as this user; caps its reach
-	KeyHash     string     `json:"-" gorm:"type:text;not null;uniqueIndex"`                  // hashed key, never expose
-	KeyPrefix   string     `json:"key_prefix" gorm:"type:text"`                              // first 8 chars for display
-	Permission  string     `json:"permission" gorm:"type:text;not null"`                     // readonly, writable
-	Status      string     `json:"status" gorm:"type:text;not null;default:'active'"`        // active, revoked
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	ID          string `json:"id" gorm:"primaryKey;type:text"`
+	Name        string `json:"name" gorm:"type:text;not null"`
+	OwnerUserID string `json:"owner_user_id" gorm:"type:text;not null;default:'';index"` // key acts as this user; caps its reach
+	KeyHash     string `json:"-" gorm:"type:text;not null;uniqueIndex"`                  // hashed key, never expose
+	KeyPrefix   string `json:"key_prefix" gorm:"type:text"`                              // first 8 chars for display
+	Permission  string `json:"permission" gorm:"type:text;not null"`                     // readonly, writable
+	Status      string `json:"status" gorm:"type:text;not null;default:'active'"`        // active, revoked
+	// ExpiresAt is nil only on keys from before keys had to expire. Those keep
+	// working; store.CreateAPIKey refuses to add more of them.
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at" gorm:"autoCreateTime"`
+}
+
+// How long a new API key may live, in days. Never is not an option.
+const (
+	MinAPIKeyDays = 1
+	MaxAPIKeyDays = 365
+)
+
+// Expired reports whether the key's time is up. The expiry itself is already
+// too late.
+func (k *APIKey) Expired(now time.Time) bool {
+	return k.ExpiresAt != nil && !k.ExpiresAt.After(now)
 }

@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	"github.com/momaek/tolato/server/internal/store"
@@ -44,8 +41,9 @@ type pendingCLIAuth struct {
 	epoch      int64  // of the approving session
 	challenge  string // base64url(sha256(verifier)), from the CLI
 	permission string
+	keyDays    int // lifetime of the key the user agreed to
 	label      string
-	expiresAt  time.Time
+	expiresAt  time.Time // of this approval, not of the key
 }
 
 // Held in memory rather than a table: these live for sixty seconds, and a
@@ -71,6 +69,8 @@ type cliAuthorizeRequest struct {
 	CodeChallenge string `json:"code_challenge" binding:"required"`
 	Label         string `json:"label"`
 	Permission    string `json:"permission"`
+	// ExpiresInDays is required; see validAPIKeyDays.
+	ExpiresInDays *int `json:"expires_in_days"`
 }
 
 type cliAuthorizeResponse struct {
@@ -113,6 +113,11 @@ func CLIAuthorize(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
+		days, ok := validAPIKeyDays(c, req.ExpiresInDays)
+		if !ok {
+			return
+		}
+
 		code, err := randomToken()
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{Error: "internal_error", Message: "Failed to generate code"})
@@ -127,6 +132,7 @@ func CLIAuthorize(deps *Deps) gin.HandlerFunc {
 			epoch:      c.GetInt64(middleware.CtxEpoch),
 			challenge:  req.CodeChallenge,
 			permission: permission,
+			keyDays:    days,
 			label:      cliKeyName(req.Label),
 			expiresAt:  now.Add(cliCodeTTL),
 		}
@@ -145,6 +151,7 @@ type cliExchangeResponse struct {
 	APIKey     string `json:"api_key"`
 	Name       string `json:"name"`
 	Permission string `json:"permission"`
+	ExpiresAt  string `json:"expires_at"`
 }
 
 // CLIExchange handles POST /api/auth/cli/exchange.
@@ -188,23 +195,14 @@ func CLIExchange(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		rawKey := make([]byte, 32)
-		if _, err := rand.Read(rawKey); err != nil {
-			c.JSON(http.StatusInternalServerError, model.ErrorResponse{Error: "internal_error", Message: "Failed to generate key"})
+		// Checked again here: what was approved comes out of memory, and this is
+		// the step that turns it into a credential.
+		days, ok := validAPIKeyDays(c, &pending.keyDays)
+		if !ok {
 			return
 		}
-		keyStr := "tlat_" + hex.EncodeToString(rawKey)
-
-		apiKey := &model.APIKey{
-			ID:          uuid.New().String(),
-			Name:        pending.label,
-			OwnerUserID: owner.ID,
-			KeyHash:     middleware.HashAPIKey(keyStr),
-			KeyPrefix:   keyStr[:12],
-			Permission:  pending.permission,
-			Status:      "active",
-		}
-		if err := store.CreateAPIKey(apiKey); err != nil {
+		apiKey, keyStr, err := issueAPIKey(owner.ID, pending.label, pending.permission, days)
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{Error: "db_error", Message: "Failed to create API key"})
 			return
 		}
@@ -213,6 +211,7 @@ func CLIExchange(deps *Deps) gin.HandlerFunc {
 			APIKey:     keyStr,
 			Name:       apiKey.Name,
 			Permission: apiKey.Permission,
+			ExpiresAt:  apiKey.ExpiresAt.Format(apiKeyTime),
 		})
 	}
 }

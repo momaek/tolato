@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * Settings → Account: replace the authenticator or the recovery codes. There is
- * no switch to turn two-factor off, because password sign-in requires it.
+ * no switch to turn two-factor off, because signing in requires it.
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Loader2 } from 'lucide-vue-next'
@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { getTOTPStatus, rebindTOTP, regenerateRecoveryCodes } from '@/services/api'
-import { secondFactorError } from '@/lib/secondFactor'
+import { isAuthenticatorCode, secondFactorError } from '@/lib/secondFactor'
 import { useAppStore } from '@/stores/app'
 import type { LoginChallenge, LoginResponse, TOTPStatus } from '@/types/api'
 import CodeInput from './CodeInput.vue'
@@ -39,6 +39,13 @@ const password = ref('')
 const code = ref('')
 const busy = ref(false)
 const error = ref('')
+
+/** Single sign-on accounts prove themselves with an authenticator code alone. */
+const hasPassword = computed(() => appStore.user?.auth_source !== 'oidc')
+const ready = computed(() =>
+  hasPassword.value ? password.value !== '' && code.value.trim() !== '' : isAuthenticatorCode(code.value),
+)
+
 const challenge = ref<LoginChallenge | null>(null)
 const codes = ref<string[]>([])
 
@@ -58,10 +65,10 @@ function close() {
 }
 
 async function reauthenticate() {
-  if (busy.value || !password.value || !code.value.trim()) return
+  if (busy.value || !ready.value) return
   busy.value = true
   error.value = ''
-  const req = { password: password.value, code: code.value }
+  const req = { password: hasPassword.value ? password.value : undefined, code: code.value }
   try {
     if (action.value === 'rebind') challenge.value = await rebindTOTP(req)
     else codes.value = await regenerateRecoveryCodes(req)
@@ -136,16 +143,16 @@ function finish() {
           <p class="text-sm" style="color: var(--muted-foreground)">
             {{ action === 'rebind' ? $t('settings.account.totp.rebindHelp') : $t('settings.account.totp.newCodesHelp') }}
           </p>
-          <div>
+          <div v-if="hasPassword">
             <label for="reauth-password" class="text-sm font-medium">{{ $t('settings.account.currentPassword') }}</label>
             <Input id="reauth-password" v-model="password" type="password" class="mt-1.5" autocomplete="current-password" />
           </div>
           <div>
-            <label for="reauth-code" class="text-sm font-medium">{{ $t('settings.account.totp.codeOrRecovery') }}</label>
-            <CodeInput id="reauth-code" v-model="code" recovery class="mt-1.5" />
+            <label for="reauth-code" class="text-sm font-medium">{{ hasPassword ? $t('settings.account.totp.codeOrRecovery') : $t('settings.account.totp.currentCode') }}</label>
+            <CodeInput id="reauth-code" v-model="code" :recovery="hasPassword" class="mt-1.5" />
           </div>
           <FormError v-if="error">{{ error }}</FormError>
-          <Button type="submit" class="w-full" :disabled="busy || !password || !code.trim()">
+          <Button type="submit" class="w-full" :disabled="busy || !ready">
             <Loader2 v-if="busy" class="mr-2 h-4 w-4 animate-spin" />
             {{ $t('settings.account.totp.next') }}
           </Button>

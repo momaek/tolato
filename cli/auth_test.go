@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,5 +197,58 @@ func TestMaskKeyHidesTheSecret(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "tlat_") {
 		t.Errorf("maskKey = %q, want a recognisable prefix", got)
+	}
+}
+
+// The expiry the user picked comes back with the key; servers that predate it
+// send none.
+func TestExchangeCodeReadsTheExpiry(t *testing.T) {
+	reply := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, reply) }))
+	defer srv.Close()
+
+	reply = `{"api_key":"tlat_x","name":"CLI","permission":"readonly","expires_at":"2027-01-02T03:04:05Z"}`
+	got, err := exchangeCode(context.Background(), srv.URL, "c", "v")
+	if err != nil || got.ExpiresAt == nil || !got.ExpiresAt.Equal(time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	reply = `{"api_key":"tlat_x","name":"CLI","permission":"readonly"}`
+	if got, err = exchangeCode(context.Background(), srv.URL, "c", "v"); err != nil || got.ExpiresAt != nil {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+// Logging out with a key the server no longer accepts because its time was up
+// is not a failure: there is nothing left to revoke.
+func TestLogoutWithAnExpiredKey(t *testing.T) {
+	code := "api_key_expired"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprintf(w, `{"error":%q,"message":"no"}`, code)
+	}))
+	defer srv.Close()
+	t.Setenv("TOLATO_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	for _, name := range []string{"TOLATO_PROFILE", "TOLATO_URL", "TOLATO_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	logout := func() (string, error) {
+		file := &configFile{Current: "default"}
+		file.set("default", Config{URL: srv.URL, APIKey: "tlat_x"})
+		if err := writeConfigFile(file); err != nil {
+			t.Fatal(err)
+		}
+		return captureStdout(t, func() error { return runAuthLogout("", nil) })
+	}
+
+	out, err := logout()
+	if err != nil || !strings.Contains(out, "already expired") {
+		t.Errorf("got %q, %v", out, err)
+	}
+	if file, err := readConfigFile(); err != nil || file.Profiles["default"].APIKey != "" {
+		t.Errorf("the key is still there: %+v %v", file, err)
+	}
+	code = "unauthorized"
+	if _, err := logout(); err == nil {
+		t.Error("any other refusal must be reported")
 	}
 }

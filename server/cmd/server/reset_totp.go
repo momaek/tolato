@@ -51,8 +51,8 @@ func resetTOTP(username string) error {
 		return err
 	}
 	fmt.Printf("Two-factor authentication of %q was reset and their sessions ended.\n"+
-		"They will set up a new authenticator the next time they sign in with their password.\n"+
-		"Until then the password alone is enough to do that, so have them sign in right away.\n"+
+		"They will set up a new authenticator the next time they sign in.\n"+
+		"Until then their password or single sign-on alone is enough to do that, so have them sign in right away.\n"+
 		"Their API keys still work; revoke them under Settings if they may have leaked.\n", username)
 	return nil
 }
