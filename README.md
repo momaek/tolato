@@ -116,7 +116,7 @@ docker compose pull server && docker compose up -d
 
 Schema migrations run automatically on startup.
 
-**Behind a reverse proxy** (Caddy / Nginx / Traefik): terminate TLS upstream, forward `/` to the server container on port 8080, and make sure WebSocket upgrades are preserved. Set `server.public_address` to the proxied URL so the agent install command and WebSocket URL are generated correctly.
+**Behind a reverse proxy** (Caddy / Nginx / Traefik): terminate TLS upstream, forward `/` to the server container on port 8080, and make sure WebSocket upgrades are preserved. Set `server.public_address` to the proxied URL so the agent install command and WebSocket URL are generated correctly. The proxy must also set `X-Forwarded-For` itself (Caddy does; for Nginx, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`): the sign-in rate limits and the source IP in the audit log are based on it, and it is only believed from loopback and private addresses.
 
 **Postgres credentials.** The defaults in compose and `config.example.yaml` match (`tolato/tolato/tolato`). If you change `POSTGRES_PASSWORD` in the compose file, update `database.dsn` in `config.yaml` to match — the YAML config does not interpolate env vars.
 
@@ -132,9 +132,9 @@ For a machine that doesn't exist yet, `tolato nodes add --user-data --alias web-
 
 ### Two-factor sign-in
 
-Signing in with a password always takes a second step: a 6-digit code from an authenticator app (any TOTP app), or one of ten single-use recovery codes. A user without an authenticator sets one up at their next password login, and there is no option to skip it. Single sign-on, API keys and node agents are not affected; with SSO, a second factor is up to your identity provider. `tolato auth login` needs no change, because the browser half of it goes through this login.
+Signing in, with a password or through single sign-on, always takes a second step: a 6-digit code from an authenticator app (any TOTP app), or one of ten single-use recovery codes. A user without an authenticator sets one up at their next login, and there is no option to skip it. This applies to SSO users even if your identity provider asks for a second factor of its own. API keys and node agents are not affected. `tolato auth login` needs no change, because the browser half of it goes through this login.
 
-- **New phone, or codes running out:** Settings → Account → *Change authenticator* / *New recovery codes*. Both ask for the password and a current code; a recovery code will do.
+- **New phone, or codes running out:** Settings → Account → *Change authenticator* / *New recovery codes*. Both ask for the password and a current code; a recovery code will do. SSO users have no password here, so they need a current code from the authenticator itself; if it is gone, an admin has to reset it.
 - **Lost both:** another admin resets it on the **Users** page. That signs the user out everywhere, and they set up a new authenticator at their next login. API keys stay valid; revoke them separately if they may have leaked.
 - **The only admin lost both:** reset it on the server, without a restart:
 
@@ -142,11 +142,13 @@ Signing in with a password always takes a second step: a 6-digit code from an au
   docker compose exec server tolato-server reset-totp -config /app/config.yaml -username admin
   ```
 
-Between a reset and the next login, the password alone is enough to set up a new authenticator, so sign in right away.
+Between a reset and the next login, the password (or the SSO account) alone is enough to set up a new authenticator, so sign in right away.
+
+When a local account is linked to SSO, by signing in with an identity that has the same verified email, its password stops working but its authenticator and recovery codes stay.
 
 Codes depend on the time, so keep the server's clock in sync (NTP).
 
-**Upgrading from a version without it:** everyone is signed out once. Before the first login, make sure `security.encrypt_key` is your own value. Changing it later leaves existing authenticators unreadable, unless you list the old value under `security.previous_encrypt_keys`; each secret then moves to the new key the next time its owner signs in with a code.
+**Upgrading from a version without it:** everyone, SSO users included, is signed out once. Before the first login, make sure `security.encrypt_key` is your own value. Changing it later leaves existing authenticators unreadable, unless you list the old value under `security.previous_encrypt_keys`; each secret then moves to the new key the next time its owner signs in with a code.
 
 ## Quick start (local dev)
 
@@ -220,6 +222,14 @@ The skill + CLI route above is the recommended one. These cover the cases it doe
 export TOLATO_URL=https://tolato.example.com
 export TOLATO_API_KEY=tlat_...
 ```
+
+### API keys expire
+
+Every new key has a lifetime of 1 to 365 days, chosen when you create it or approve `tolato auth login`. From then on the server answers it with a 401 and the error code `api_key_expired`; run `tolato auth login` again, or create a new key and put it where the old one was.
+
+Keys from before this was required have no expiry and keep working. **Settings → API Keys** marks them; replace them when you can.
+
+`POST /api/api-keys` and `POST /api/auth/cli/authorize` now require `expires_in_days`, which matters only if you call them from your own code.
 
 ### Scripts, via the HTTP API
 

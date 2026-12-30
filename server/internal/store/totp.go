@@ -160,7 +160,7 @@ func EndSessions(tx *gorm.DB, u *model.User) error {
 }
 
 // ResetTOTP removes the user's authenticator and recovery codes and ends their
-// sessions, so the next password login has to enroll again. API keys are
+// sessions, so the next login has to enroll again. API keys are
 // separate credentials and stay valid. The audit entry commits with the reset
 // or not at all.
 func ResetTOTP(userID string, audit *model.AuditLog) error {
@@ -172,12 +172,14 @@ func ResetTOTP(userID string, audit *model.AuditLog) error {
 			return err
 		}
 		audit.Command = "[two-factor reset] user " + u.Username
+		audit.Metadata = map[string]string{model.AuditEvent: model.EventTOTPReset, model.AuditUsername: u.Username}
 		return createAuditLog(tx, audit)
 	})
 }
 
 // ConvertToOIDC hands a local account over to single sign-on. The local password
-// stops being a way in, and the authenticator that went with it goes too.
+// stops being a way in, and logins begun with it can't be finished. The
+// authenticator and recovery codes stay: linking an account must not weaken it.
 func ConvertToOIDC(userID, subject string) error {
 	return WithUserLocked(userID, func(tx *gorm.DB, u *model.User) error {
 		if err := tx.Model(u).Updates(map[string]any{
@@ -187,7 +189,7 @@ func ConvertToOIDC(userID, subject string) error {
 		}).Error; err != nil {
 			return err
 		}
-		return deleteTOTP(tx, u.ID)
+		return tx.Where("user_id = ?", u.ID).Delete(&model.LoginChallenge{}).Error
 	})
 }
 

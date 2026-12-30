@@ -45,21 +45,6 @@ export const useAppStore = defineStore('app', () => {
     wsService.renew(res.token)
   }
 
-  // Adopts a token minted by the single sign-on callback, then fetches the
-  // identity behind it. Unlike a password login there is no second step — the
-  // server already authenticated the user against the identity provider.
-  async function adoptToken(newToken: string) {
-    token.value = newToken
-    localStorage.setItem('token', newToken)
-    try {
-      setUser(await getCurrentUser())
-    } catch (err) {
-      token.value = null
-      localStorage.removeItem('token')
-      throw err
-    }
-  }
-
   // Refreshes the cached identity from the server. Called on app start so a
   // role change made while the user was away takes effect on the next load.
   async function refreshUser() {
@@ -90,7 +75,6 @@ export const useAppStore = defineStore('app', () => {
     isAdmin,
     adoptSession,
     logout,
-    adoptToken,
     refreshUser,
   }
 })

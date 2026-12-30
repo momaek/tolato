@@ -70,7 +70,7 @@ Full integration makes upstream collector capabilities available; it does not en
 
 ## Configure Prometheus
 
-Create a dedicated read-only API key owned by a user who can view the desired nodes. Store the key in a file readable by Prometheus:
+Create a dedicated read-only API key owned by a user who can view the desired nodes. Keys last at most 365 days, after which scrapes fail with a 401, so plan to replace it before then. Store the key in a file readable by Prometheus:
 
 ```yaml
 scrape_configs:
@@ -85,7 +85,7 @@ scrape_configs:
       - targets: ['tolato.example.com']
 ```
 
-The endpoint uses existing API-key authentication and resolves the owner's current node visibility on every scrape. Revoked keys and disabled owners are rejected. Removing a node grant removes that node's metrics and metadata from subsequent scrapes. Writable keys also work, but monitoring needs only read access. The endpoint is not exposed anonymously, and responses have `Cache-Control: no-store`.
+The endpoint uses existing API-key authentication and resolves the owner's current node visibility on every scrape. Revoked and expired keys and disabled owners are rejected. Removing a node grant removes that node's metrics and metadata from subsequent scrapes. Writable keys also work, but monitoring needs only read access. The endpoint is not exposed anonymously, and responses have `Cache-Control: no-store`.
 
 Historical storage and retention belong to Prometheus. The server stores only the latest validated snapshot per active connection; it never waits for an agent during a scrape.
 

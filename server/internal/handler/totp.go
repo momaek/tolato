@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// respondChallenge answers a correct password.
+// respondChallenge answers a correct password or a completed single sign-on.
 func respondChallenge(c *gin.Context, ch *auth.Challenge) {
 	resp := model.LoginChallengeResponse{
 		Status:         model.LoginTOTPRequired,
@@ -28,13 +28,22 @@ func respondChallenge(c *gin.Context, ch *auth.Challenge) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// issueSession mints a session for a user who has passed the second step.
-func issueSession(c *gin.Context, user *model.User, recoveryCodes []string) {
-	token, expiresAt, err := middleware.GenerateToken(user, middleware.AuthMethodTOTP)
+// issueSession mints a session for a user who has passed the second step, the
+// way second says.
+func issueSession(c *gin.Context, user *model.User, second string, recoveryCodes []string) {
+	// An SSO account has no other way to start a login, and a local one can't
+	// use SSO without becoming an SSO account first.
+	method := middleware.AuthMethodTOTP
+	if user.AuthSource == model.AuthSourceOIDC {
+		method = middleware.AuthMethodOIDCTOTP
+	}
+	token, expiresAt, err := middleware.GenerateToken(user, method)
 	if err != nil {
+		auditSignIn(c, signIn{method: second, result: model.ResultFailure, reason: "error", user: user})
 		internalError(c, "failed to generate token")
 		return
 	}
+	auditSignIn(c, signIn{method: second, result: model.ResultSuccess, user: user})
 	touchLastLogin(user)
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, model.LoginResponse{
@@ -54,12 +63,14 @@ func VerifyTOTP(deps *Deps) gin.HandlerFunc {
 			badRequest(c, "invalid request body")
 			return
 		}
+		method := auth.CodeMethod(req.Code)
 		user, err := deps.TOTP.Verify(req.ChallengeToken, req.Code)
 		if err != nil {
+			auditSignIn(c, signIn{method: method, result: model.ResultFailure, reason: secondFactorReason(err, user), user: user})
 			secondFactorError(c, err)
 			return
 		}
-		issueSession(c, user, nil)
+		issueSession(c, user, method, nil)
 	}
 }
 
@@ -74,11 +85,12 @@ func EnrollTOTP(deps *Deps) gin.HandlerFunc {
 		}
 		user, codes, err := deps.TOTP.Enroll(req.ChallengeToken, req.Code)
 		if err != nil {
+			auditSignIn(c, signIn{method: model.MethodTOTPEnroll, result: model.ResultFailure, reason: secondFactorReason(err, user), user: user})
 			secondFactorError(c, err)
 			return
 		}
 		deps.Sockets.Sweep()
-		issueSession(c, user, codes)
+		issueSession(c, user, model.MethodTOTPEnroll, codes)
 	}
 }
 
@@ -112,6 +124,7 @@ func RebindTOTP(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		ch, err := deps.TOTP.BeginRebind(middleware.CurrentUserID(c), req.Password, req.Code)
+		auditReauth(c, model.EventTOTPRebind, req.Code, err)
 		if err != nil {
 			secondFactorError(c, err)
 			return
@@ -130,6 +143,7 @@ func RegenerateRecoveryCodes(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		codes, err := deps.TOTP.NewRecoveryCodes(middleware.CurrentUserID(c), req.Password, req.Code)
+		auditReauth(c, model.EventRecoveryCodes, req.Code, err)
 		if err != nil {
 			secondFactorError(c, err)
 			return
@@ -139,13 +153,24 @@ func RegenerateRecoveryCodes(deps *Deps) gin.HandlerFunc {
 	}
 }
 
+// auditReauth records how a signed-in user's request to change their second
+// factor went. It takes the same codes as a login.
+func auditReauth(c *gin.Context, event, code string, err error) {
+	s := signIn{event: event, method: auth.CodeMethod(code), result: model.ResultSuccess,
+		user: &model.User{ID: middleware.CurrentUserID(c), Username: middleware.CurrentUsername(c), Status: model.UserStatusActive}}
+	if err != nil {
+		s.result, s.reason = model.ResultFailure, secondFactorReason(err, s.user)
+	}
+	auditSignIn(c, s)
+}
+
 // ResetUserTOTP handles POST /api/users/:id/reset-totp (admin only), for a user
 // who has lost their authenticator and recovery codes.
 func ResetUserTOTP(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		// For oneself this would let a stolen session swap the second factor
-		// without proving anything. RebindTOTP asks for the password and a code.
+		// without proving anything. RebindTOTP asks for proof.
 		if id == middleware.CurrentUserID(c) {
 			c.JSON(http.StatusConflict, model.ErrorResponse{
 				Error:   "conflict",
@@ -153,11 +178,7 @@ func ResetUserTOTP(deps *Deps) gin.HandlerFunc {
 			})
 			return
 		}
-		err := store.ResetTOTP(id, &model.AuditLog{
-			UserID: middleware.CurrentUserID(c),
-			Actor:  middleware.CurrentUsername(c),
-			Source: "webui",
-		})
+		err := store.ResetTOTP(id, auditBy(c, "webui"))
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			notFound(c, "user not found")
 			return
@@ -183,7 +204,7 @@ func secondFactorError(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrInvalidCode):
 		c.JSON(http.StatusBadRequest, model.ErrorResponse{Error: "invalid_code", Message: err.Error()})
 	case errors.Is(err, auth.ErrChallengeInvalid):
-		c.JSON(http.StatusBadRequest, model.ErrorResponse{Error: "challenge_invalid", Message: err.Error()})
+		c.JSON(http.StatusBadRequest, model.ErrorResponse{Error: "challenge_invalid", Message: auth.ErrChallengeInvalid.Error()})
 	case errors.Is(err, auth.ErrWrongPassword):
 		c.JSON(http.StatusForbidden, model.ErrorResponse{Error: "wrong_password", Message: err.Error()})
 	case errors.Is(err, auth.ErrNotEnrolled):

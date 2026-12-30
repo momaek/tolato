@@ -27,8 +27,8 @@ const tokenIssuer = "tolato"
 
 // How the holder of a session token signed in.
 const (
-	AuthMethodTOTP = "pwd+totp" // password and a second factor
-	AuthMethodOIDC = "oidc"     // the identity provider's responsibility
+	AuthMethodTOTP     = "pwd+totp"  // password and a second factor
+	AuthMethodOIDCTOTP = "oidc+totp" // single sign-on and a second factor
 )
 
 // Claims defines the JWT claims structure.
@@ -43,12 +43,13 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-// ValidFor reports whether the token still stands for a session of u. Tokens
-// from before two-factor sign-in name no method and are refused: they may rest
-// on a password alone, and can mint API keys.
+// ValidFor reports whether the token still stands for a session of u. Only
+// sessions that passed a second factor do. Older tokens name no method, or
+// plain "oidc", and are refused: they may rest on a password or an identity
+// provider alone, and can mint API keys.
 func (c *Claims) ValidFor(u *model.User) bool {
 	switch c.AuthMethod {
-	case AuthMethodTOTP, AuthMethodOIDC:
+	case AuthMethodTOTP, AuthMethodOIDCTOTP:
 		return c.Epoch == u.SessionEpoch
 	default:
 		return false

@@ -16,18 +16,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// Every password login goes through SecondFactor: a correct password earns a
-// challenge, and only spending the challenge earns a session. An account
-// without an authenticator gets a challenge to enroll one; there is no path
-// that skips it.
+// Every login goes through SecondFactor: a correct password, or a completed
+// single sign-on, earns a challenge, and only spending the challenge earns a
+// session. An account without an authenticator gets a challenge to enroll one;
+// there is no path that skips it.
 
 const (
 	verifyChallengeTTL = 5 * time.Minute
 	enrollChallengeTTL = 10 * time.Minute // may include installing an app
+	ssoChallengeTTL    = 2 * time.Minute  // only has to last a redirect
 
 	// A challenge dies after this many wrong codes.
 	maxChallengeFailures = 5
-	// An attacker who has the password can always get another challenge, so
+	// An attacker who has the first factor can always get another challenge, so
 	// wrong authenticator codes are also counted per user. From this many in a
 	// row on, each one locks code entry for twice as long as the last, up to
 	// maxTOTPLock. Recovery codes keep working meanwhile: they are too long to
@@ -40,8 +41,11 @@ const (
 var (
 	// ErrInvalidCode covers wrong, already used and malformed codes alike.
 	ErrInvalidCode = errors.New("invalid or already used code")
-	// ErrChallengeInvalid means the login has to start over at the password.
+	// ErrChallengeInvalid means the login has to start over at the first factor.
 	ErrChallengeInvalid = errors.New("sign-in attempt is unknown, expired or already used")
+	// ErrTooManyCodes is the ErrChallengeInvalid of a wrong code that used up
+	// its challenge.
+	ErrTooManyCodes = fmt.Errorf("too many wrong codes: %w", ErrChallengeInvalid)
 	// ErrNotEnrolled is returned to a signed-in user with no authenticator.
 	ErrNotEnrolled = errors.New("two-factor authentication is not set up")
 	// ErrWrongPassword is returned when re-authentication fails on the password.
@@ -75,7 +79,7 @@ type Challenge struct {
 	Secret, URI string
 }
 
-// Begin starts the second step for a user whose password was just checked.
+// Begin starts the second step for a user who has just passed the first.
 func (s *SecondFactor) Begin(u *model.User) (*Challenge, error) {
 	t, err := store.GetUserTOTP(store.DB, u.ID)
 	if err != nil {
@@ -85,6 +89,28 @@ func (s *SecondFactor) Begin(u *model.User) (*Challenge, error) {
 		return s.newChallenge(u, model.ChallengeEnroll)
 	}
 	return s.newChallenge(u, model.ChallengeVerify)
+}
+
+// BeginSSO records that u has completed single sign-on. That is learned in a
+// redirect, which can't hand the browser a secret without it ending up in the
+// URL or history. So the token returned here only buys one RedeemSSO.
+func (s *SecondFactor) BeginSSO(u *model.User) (token string, err error) {
+	ch, err := s.newChallenge(u, model.ChallengeSSO)
+	if err != nil {
+		return "", err
+	}
+	return ch.Token, nil
+}
+
+// RedeemSSO spends a token from BeginSSO and starts the second step.
+func (s *SecondFactor) RedeemSSO(token string) (*Challenge, error) {
+	u, err := s.spend(token, []string{model.ChallengeSSO}, func(tx *gorm.DB, _ *model.User, _ *model.LoginChallenge) error {
+		return store.DeleteLoginChallenge(tx, hashChallengeToken(token))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.Begin(u)
 }
 
 func (s *SecondFactor) newChallenge(u *model.User, purpose string) (*Challenge, error) {
@@ -101,7 +127,10 @@ func (s *SecondFactor) newChallenge(u *model.User, purpose string) (*Challenge, 
 		Purpose:       purpose,
 		CredentialTag: credentialTag(u),
 	}
-	if purpose != model.ChallengeVerify {
+	switch purpose {
+	case model.ChallengeSSO:
+		ttl = ssoChallengeTTL
+	case model.ChallengeEnroll, model.ChallengeRebind:
 		ttl = enrollChallengeTTL
 		secret := make([]byte, totpSecretBytes)
 		if _, err := rand.Read(secret); err != nil {
@@ -125,7 +154,7 @@ func (s *SecondFactor) newChallenge(u *model.User, purpose string) (*Challenge, 
 
 // Verify spends a login challenge on a code from the user's authenticator, or
 // one of their recovery codes. On success the returned user may be given a
-// session.
+// session. With an error, it is only whose login failed, or nil if unknown.
 func (s *SecondFactor) Verify(token, code string) (*model.User, error) {
 	return s.spend(token, []string{model.ChallengeVerify}, func(tx *gorm.DB, u *model.User, _ *model.LoginChallenge) error {
 		if err := s.check(tx, u, code); err != nil {
@@ -138,7 +167,7 @@ func (s *SecondFactor) Verify(token, code string) (*model.User, error) {
 // Enroll activates the secret behind an enrollment challenge, given a code that
 // proves the user's authenticator holds it. It returns the user, who may now be
 // given a session, and their recovery codes, which can't be retrieved again.
-// All the user's earlier sessions end.
+// All the user's earlier sessions end. With an error, the user is as in Verify.
 func (s *SecondFactor) Enroll(token, code string) (*model.User, []string, error) {
 	var recovery []string
 	u, err := s.spend(token, []string{model.ChallengeEnroll, model.ChallengeRebind}, func(tx *gorm.DB, u *model.User, ch *model.LoginChallenge) error {
@@ -146,7 +175,7 @@ func (s *SecondFactor) Enroll(token, code string) (*model.User, []string, error)
 		if err != nil {
 			return err
 		}
-		// Knowing just the password may set up a missing authenticator, never
+		// The first factor alone may set up a missing authenticator, never
 		// replace one that another login has set up in the meantime.
 		if (existing != nil) != (ch.Purpose == model.ChallengeRebind) {
 			return ErrChallengeInvalid
@@ -175,7 +204,7 @@ func (s *SecondFactor) Enroll(token, code string) (*model.User, []string, error)
 		return store.EndSessions(tx, u)
 	})
 	if err != nil {
-		return nil, nil, err
+		return u, nil, err
 	}
 	return u, recovery, nil
 }
@@ -208,14 +237,18 @@ func (s *SecondFactor) NewRecoveryCodes(userID, password, code string) ([]string
 }
 
 // reauthenticate checks password and code together, then runs then in the same
-// transaction.
+// transaction. A single sign-on account has no password to ask for, so there
+// the code has to come from the authenticator itself.
 func (s *SecondFactor) reauthenticate(userID, password, code string, then func(tx *gorm.DB, u *model.User) error) (*model.User, error) {
 	before, err := store.GetUserByID(userID)
 	if err != nil {
 		return nil, err
 	}
-	// Outside the lock, because bcrypt is slow.
-	if !CheckPassword(before.PasswordHash, password) {
+	if before.AuthSource == model.AuthSourceOIDC {
+		if !isTOTPCode(normalizeCode(code)) {
+			return nil, ErrInvalidCode
+		}
+	} else if !CheckPassword(before.PasswordHash, password) { // outside the lock, because bcrypt is slow
 		return nil, ErrWrongPassword
 	}
 	return s.locked(userID, func(tx *gorm.DB, u *model.User) error {
@@ -233,7 +266,8 @@ func (s *SecondFactor) reauthenticate(userID, password, code string, then func(t
 }
 
 // spend resolves a challenge token and runs fn on it under the user's lock. A
-// wrong code counts against the challenge; fn must delete it on success.
+// wrong code counts against the challenge; fn must delete it on success. If the
+// token belongs to a user, they are returned even with an error.
 func (s *SecondFactor) spend(token string, purposes []string, fn func(tx *gorm.DB, u *model.User, ch *model.LoginChallenge) error) (*model.User, error) {
 	hash := hashChallengeToken(token)
 	// Only to learn whose lock to take; everything is read again under it.
@@ -260,7 +294,7 @@ func (s *SecondFactor) spend(token string, purposes []string, fn func(tx *gorm.D
 			if err := store.DeleteLoginChallenge(tx, hash); err != nil {
 				return err
 			}
-			return ErrChallengeInvalid
+			return ErrTooManyCodes
 		}
 		if err := store.SetLoginChallengeFailures(tx, hash, ch.FailedAttempts+1); err != nil {
 			return err
@@ -275,6 +309,7 @@ func (s *SecondFactor) spend(token string, purposes []string, fn func(tx *gorm.D
 
 // locked runs fn under the user's lock. A refusal is an outcome, not a failure:
 // the attempt counters fn wrote have to be committed, so it doesn't roll back.
+// The user is returned with any error that came up after they were found.
 func (s *SecondFactor) locked(userID string, fn func(tx *gorm.DB, u *model.User) error) (*model.User, error) {
 	var user *model.User
 	var refusal error
@@ -292,10 +327,7 @@ func (s *SecondFactor) locked(userID string, fn func(tx *gorm.DB, u *model.User)
 	if err == nil {
 		err = refusal
 	}
-	if err != nil {
-		return nil, err
-	}
-	return user, nil
+	return user, err
 }
 
 // check accepts an authenticator code or a recovery code, and uses it up.

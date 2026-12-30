@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/momaek/tolato/server/internal/geoip"
 	"github.com/momaek/tolato/server/internal/model"
 )
 
@@ -181,5 +182,63 @@ func TestListingsBreakTies(t *testing.T) {
 	msgs, err := ListMessagesByConversation("c", 2)
 	if err != nil || len(msgs) != 2 || msgs[0].ID != "b" || msgs[1].ID != "c" {
 		t.Errorf("messages = %+v, %v; want b, c", msgs, err)
+	}
+}
+
+// A database from the previous release gains source_ip without losing rows, and
+// starting again changes nothing.
+func TestInitDBAddsAuditSourceIP(t *testing.T) {
+	dsn := testSchema(t)
+	if err := InitDB(dsn); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		"ALTER TABLE audit_logs DROP COLUMN source_ip",
+		"INSERT INTO audit_logs (node_id, command, source, created_at) VALUES ('n', 'before', 'cli', now() - interval '1 hour')",
+	} {
+		if err := DB.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if sqlDB, err := DB.DB(); err == nil {
+			sqlDB.Close()
+		}
+		if err := InitDB(dsn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CreateAuditLog(&model.AuditLog{NodeID: "n", Command: "after", SourceIP: "203.0.113.7"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := ListAuditLogs(1, 10, AuditLogFilter{})
+	if err != nil || len(rows) != 2 || rows[0].SourceIP != "203.0.113.7" || rows[1].Command != "before" || rows[1].SourceIP != "" {
+		t.Errorf("rows after the upgrade: %+v %v", rows, err)
+	}
+}
+
+// A credential that can't be recorded must not come into being.
+func TestCredentialsAreNotIssuedUnaudited(t *testing.T) {
+	if err := InitDB(testSchema(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Exec("ALTER TABLE audit_logs ADD CONSTRAINT no_rows CHECK (command = '')").Error; err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(time.Hour)
+	if err := CreateAPIKey(&model.APIKey{ID: "k", Name: "k", KeyHash: "h", Permission: model.APIKeyReadonly, ExpiresAt: &expires}, &model.AuditLog{}); err == nil {
+		t.Error("issued an unaudited API key")
+	}
+	if _, err := CreateRegistrationToken(nil, nil, time.Hour, &model.AuditLog{}); err == nil {
+		t.Error("issued an unaudited registration token")
+	}
+	if _, err := CreateNodeFromRegistration(model.AgentRegisterPayload{Hostname: "h"}, &model.RegistrationToken{ID: "t"}, "s", geoip.Result{}, &model.AuditLog{}); err == nil {
+		t.Error("issued an unaudited node secret")
+	}
+	for _, m := range []any{&model.APIKey{}, &model.RegistrationToken{}, &model.Node{}} {
+		var n int64
+		if err := DB.Model(m).Count(&n).Error; err != nil || n != 0 {
+			t.Errorf("%T: %d rows left behind, %v", m, n, err)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 	"net/http"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	"github.com/momaek/tolato/server/internal/store"
+	"gorm.io/gorm"
 )
 
 // LoginHandler handles POST /api/auth/login. A correct password never yields a
@@ -28,6 +30,16 @@ func LoginHandler(deps *Deps) gin.HandlerFunc {
 		// response can't be used to enumerate accounts.
 		user, err := store.GetUserByUsername(req.Username)
 		if err != nil || !auth.CheckPassword(user.PasswordHash, req.Password) {
+			failed := signIn{method: model.MethodPassword, result: model.ResultFailure}
+			switch {
+			case err == nil:
+				failed.reason, failed.user = "wrong_password", user
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				failed.reason, failed.username = "unknown_user", req.Username
+			default:
+				failed.reason, failed.username = "error", req.Username
+			}
+			auditSignIn(c, failed)
 			c.JSON(http.StatusUnauthorized, model.ErrorResponse{
 				Error:   "unauthorized",
 				Message: "invalid username or password",
@@ -35,6 +47,7 @@ func LoginHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		if user.Status != model.UserStatusActive {
+			auditSignIn(c, signIn{method: model.MethodPassword, result: model.ResultFailure, reason: "account_disabled", user: user})
 			c.JSON(http.StatusForbidden, model.ErrorResponse{
 				Error:   "forbidden",
 				Message: "account is disabled",
@@ -45,9 +58,11 @@ func LoginHandler(deps *Deps) gin.HandlerFunc {
 		ch, err := deps.TOTP.Begin(user)
 		if err != nil {
 			log.Printf("[auth] failed to start second step for %s: %v", user.ID, err)
+			auditSignIn(c, signIn{method: model.MethodPassword, result: model.ResultFailure, reason: "error", user: user})
 			internalError(c, "failed to start sign-in")
 			return
 		}
+		auditSignIn(c, signIn{method: model.MethodPassword, result: model.ResultFirstFactor, user: user})
 		respondChallenge(c, ch)
 	}
 }

@@ -291,10 +291,14 @@ type AuditLog struct {
 	DurationMS   *int64        `json:"duration_ms,omitempty"`
 	Confirmed    bool          `json:"confirmed" gorm:"default:false"`                   // required 2FA confirmation
 	Source       string        `json:"source" gorm:"type:text;not null;default:'webui'"` // webui, terminal, api, cli
-	APIKeyID     *string       `json:"api_key_id,omitempty" gorm:"type:text"`
+	// SourceIP is where the request came from (middleware.SourceIP). Empty on
+	// rows from before it was recorded, and for server-side commands.
+	SourceIP string  `json:"source_ip" gorm:"type:text;not null;default:''"`
+	APIKeyID *string `json:"api_key_id,omitempty" gorm:"type:text"`
 	// Metadata is whatever the API caller tagged the call with (a ticket, a
 	// run id, the person it acted for). Stored verbatim and never interpreted;
-	// the GIN index serves the audit page's exact-match filter.
+	// the GIN index serves the audit page's exact-match filter. On a row
+	// without a node it is ours; see AuditEvent.
 	Metadata  map[string]string `json:"metadata,omitempty" gorm:"type:jsonb;serializer:json;index:idx_audit_logs_metadata,type:gin"`
 	CreatedAt time.Time         `json:"created_at" gorm:"autoCreateTime;index;index:idx_audit_logs_node_time_id,priority:2"`
 
@@ -336,13 +340,28 @@ const (
 )
 
 type APIKey struct {
-	ID          string     `json:"id" gorm:"primaryKey;type:text"`
-	Name        string     `json:"name" gorm:"type:text;not null"`
-	OwnerUserID string     `json:"owner_user_id" gorm:"type:text;not null;default:'';index"` // key acts as this user; caps its reach
-	KeyHash     string     `json:"-" gorm:"type:text;not null;uniqueIndex"`                  // hashed key, never expose
-	KeyPrefix   string     `json:"key_prefix" gorm:"type:text"`                              // first 8 chars for display
-	Permission  string     `json:"permission" gorm:"type:text;not null"`                     // readonly, writable
-	Status      string     `json:"status" gorm:"type:text;not null;default:'active'"`        // active, revoked
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	ID          string `json:"id" gorm:"primaryKey;type:text"`
+	Name        string `json:"name" gorm:"type:text;not null"`
+	OwnerUserID string `json:"owner_user_id" gorm:"type:text;not null;default:'';index"` // key acts as this user; caps its reach
+	KeyHash     string `json:"-" gorm:"type:text;not null;uniqueIndex"`                  // hashed key, never expose
+	KeyPrefix   string `json:"key_prefix" gorm:"type:text"`                              // first 8 chars for display
+	Permission  string `json:"permission" gorm:"type:text;not null"`                     // readonly, writable
+	Status      string `json:"status" gorm:"type:text;not null;default:'active'"`        // active, revoked
+	// ExpiresAt is nil only on keys from before keys had to expire. Those keep
+	// working; store.CreateAPIKey refuses to add more of them.
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at" gorm:"autoCreateTime"`
+}
+
+// How long a new API key may live, in days. Never is not an option.
+const (
+	MinAPIKeyDays = 1
+	MaxAPIKeyDays = 365
+)
+
+// Expired reports whether the key's time is up. The expiry itself is already
+// too late.
+func (k *APIKey) Expired(now time.Time) bool {
+	return k.ExpiresAt != nil && !k.ExpiresAt.After(now)
 }

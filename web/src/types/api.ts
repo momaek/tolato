@@ -47,7 +47,7 @@ export interface SecondStepRequest {
 }
 
 export interface TOTPReauthRequest {
-  password: string
+  password?: string // single sign-on accounts have none
   code: string
 }
 
@@ -521,8 +521,11 @@ export interface AuditLogItem {
   truncated?: boolean
   duration_ms?: number
   confirmed: boolean
-  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli' | 'server-cli'
-  metadata?: Record<string, string> // tags the API caller attached to the call
+  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli' | 'server-cli' | 'agent'
+  source_ip: string // empty if not known
+  // Tags the API caller attached to the call. On a row without a node_id it is
+  // the server's own description of an account event: event, method, result, ...
+  metadata?: Record<string, string>
   created_at: string
 }
 
@@ -564,6 +567,7 @@ export type APIKeyPermission = 'readonly' | 'writable'
 export interface CreateAPIKeyRequest {
   name: string
   permission: APIKeyPermission
+  expires_in_days: number // 1 to 365
 }
 
 export interface CreateAPIKeyResponse {
@@ -572,7 +576,7 @@ export interface CreateAPIKeyResponse {
   key: string            // full key, only shown once
   key_prefix: string
   permission: APIKeyPermission
-  created_at: string
+  expires_at: string
 }
 
 export interface APIKeyListItem {
@@ -581,7 +585,8 @@ export interface APIKeyListItem {
   owner_username?: string // present for admins, who see every user's keys
   key_prefix: string
   permission: APIKeyPermission
-  status: 'active' | 'revoked'
+  status: 'active' | 'expired' | 'revoked'
+  expires_at?: string // absent on keys from before keys had to expire
   last_used_at?: string
   created_at: string
 }
@@ -673,6 +678,7 @@ export interface CLIAuthorizeRequest {
   code_challenge: string
   label?: string
   permission?: 'readonly' | 'writable'
+  expires_in_days: number // 1 to 365
 }
 
 export interface CLIAuthorizeResponse {

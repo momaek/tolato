@@ -117,7 +117,7 @@ docker compose pull server && docker compose up -d
 
 数据库 schema 在启动时自动迁移。
 
-**反代场景**（Caddy / Nginx / Traefik）：在上游终结 TLS，把 `/` 转发到 server 容器的 8080 端口，注意保留 WebSocket upgrade 头。`server.public_address` 要填反代后对外暴露的 URL，这样生成的 agent 安装命令和 WebSocket 地址才是对的。
+**反代场景**（Caddy / Nginx / Traefik）：在上游终结 TLS，把 `/` 转发到 server 容器的 8080 端口，注意保留 WebSocket upgrade 头。`server.public_address` 要填反代后对外暴露的 URL，这样生成的 agent 安装命令和 WebSocket 地址才是对的。反代还必须自己设置 `X-Forwarded-For`（Caddy 默认会设；Nginx 用 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）：登录限流和审计日志里的来源 IP 都以它为准，且只采信来自回环和私网地址的这个头。
 
 **Postgres 密码。** compose 和 `config.example.yaml` 里默认都是 `tolato/tolato/tolato`，保持一致。如果改了 compose 里的 `POSTGRES_PASSWORD`，记得把 `config.yaml` 里的 `database.dsn` 同步改掉 —— YAML 配置不支持读 env 变量。
 
@@ -133,9 +133,9 @@ docker compose pull server && docker compose up -d
 
 ### 两步验证
 
-用密码登录必须再过一步：输入身份验证器 App（任意 TOTP 应用）里的 6 位验证码，或 10 个一次性恢复码中的一个。还没绑定的用户在下次密码登录时绑定，不能跳过。单点登录、API 密钥和节点 agent 不受影响；使用 SSO 时，第二重验证由身份提供方负责。`tolato auth login` 用法不变，它在浏览器里走的就是这个登录流程。
+无论用密码还是单点登录（SSO），登录都必须再过一步：输入身份验证器 App（任意 TOTP 应用）里的 6 位验证码，或 10 个一次性恢复码中的一个。还没绑定的用户在下次登录时绑定，不能跳过。即使身份提供方自己有第二重验证，SSO 用户也一样要过这一步。API 密钥和节点 agent 不受影响。`tolato auth login` 用法不变，它在浏览器里走的就是这个登录流程。
 
-- **换手机，或恢复码快用完：** 设置 → 账号 → *更换身份验证器* / *重新生成恢复码*。两者都要输入密码和一个当前验证码，用恢复码也可以。
+- **换手机，或恢复码快用完：** 设置 → 账号 → *更换身份验证器* / *重新生成恢复码*。两者都要输入密码和一个当前验证码，用恢复码也可以。SSO 用户在这里没有密码，所以必须输入身份验证器里的当前验证码；身份验证器已经丢失的话，需要管理员重置。
 - **两样都丢了：** 由其他管理员在 **用户** 页面重置。该用户会在所有设备上退出，下次登录时重新绑定。API 密钥仍然有效，可能泄露的话请单独吊销。
 - **唯一的管理员两样都丢了：** 在服务器上重置，不用重启：
 
@@ -143,11 +143,13 @@ docker compose pull server && docker compose up -d
   docker compose exec server tolato-server reset-totp -config /app/config.yaml -username admin
   ```
 
-重置之后、重新绑定之前，仅凭密码就能绑定新的身份验证器，所以请马上登录。
+重置之后、重新绑定之前，仅凭密码（或 SSO 账号）就能绑定新的身份验证器，所以请马上登录。
+
+本地账号关联到 SSO 时（用带有相同已验证邮箱的身份登录），原密码失效，但身份验证器和恢复码保留。
 
 验证码依赖时间，服务器时钟要保持同步（NTP）。
 
-**从没有两步验证的版本升级：** 所有人会退出登录一次。首次登录之前，先确认 `security.encrypt_key` 已经换成你自己的值。之后再改会导致已绑定的身份验证器无法读取，除非把旧值写进 `security.previous_encrypt_keys`；这样每个用户下次用验证码登录时，密钥会自动改用新值加密。
+**从没有两步验证的版本升级：** 所有人（包括 SSO 用户）会退出登录一次。首次登录之前，先确认 `security.encrypt_key` 已经换成你自己的值。之后再改会导致已绑定的身份验证器无法读取，除非把旧值写进 `security.previous_encrypt_keys`；这样每个用户下次用验证码登录时，密钥会自动改用新值加密。
 
 ## 本地开发
 
@@ -221,6 +223,14 @@ Agent 会把身份信息保存到 `~/.tolato/`，后续重启靠它重连，不�
 export TOLATO_URL=https://tolato.example.com
 export TOLATO_API_KEY=tlat_...
 ```
+
+### API key 有有效期
+
+新建的 key 都有 1 到 365 天的有效期，在创建时或批准 `tolato auth login` 时选择。到期后服务器会返回 401 和错误码 `api_key_expired`；重新执行 `tolato auth login`，或新建一个 key 换掉旧的即可。
+
+在此之前创建的 key 没有有效期，仍然可用。**设置 → API Keys** 里会标出来，建议尽快换掉。
+
+`POST /api/api-keys` 和 `POST /api/auth/cli/authorize` 现在必须带 `expires_in_days`；只有你自己写代码调用它们时才需要注意。
 
 ### 脚本：直接调 HTTP API
 

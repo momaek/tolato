@@ -35,13 +35,15 @@ func (TOTPRecoveryCode) TableName() string { return "totp_recovery_codes" }
 
 // What a LoginChallenge may be spent on.
 const (
-	ChallengeVerify = "verify" // password accepted; a code is still owed
-	ChallengeEnroll = "enroll" // password accepted; no authenticator yet
+	ChallengeVerify = "verify" // password or SSO accepted; a code is still owed
+	ChallengeEnroll = "enroll" // password or SSO accepted; no authenticator yet
 	ChallengeRebind = "rebind" // signed-in user replacing their authenticator
+	ChallengeSSO    = "sso"    // SSO accepted; good only for one of the first two
 )
 
-// LoginChallenge stands between a correct password and a session. The holder's
-// token is random, not a JWT, so no session or API-key check can accept it.
+// LoginChallenge stands between a correct password, or a completed single
+// sign-on, and a session. The holder's token is random, not a JWT, so no session
+// or API-key check can accept it.
 type LoginChallenge struct {
 	TokenHash string `json:"-" gorm:"primaryKey;type:text"`
 	UserID    string `json:"-" gorm:"type:text;not null;index"`

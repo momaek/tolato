@@ -32,7 +32,7 @@ type Deps struct {
 	GeoIP       *geoip.Service     // may be nil when geoip is disabled
 	Notifier    *notify.Dispatcher // node offline/online notifications
 	OIDC        *auth.OIDCManager  // caches the discovered SSO provider
-	TOTP        *auth.SecondFactor // the second step of every password login
+	TOTP        *auth.SecondFactor // the second step of every login
 	Sockets     *SocketRegistry    // live browser sockets; SetupRouter fills it in if nil
 	Version     string             // server build version (e.g. "v0.8.10"), "dev" in local builds
 }
@@ -80,11 +80,12 @@ const (
 )
 
 var routeBodyLimits = map[string]int64{
-	"/api/auth/login":         maxPublicBodyBytes,
-	"/api/auth/cli/exchange":  maxPublicBodyBytes,
-	"/api/auth/totp/verify":   maxPublicBodyBytes,
-	"/api/auth/totp/enroll":   maxPublicBodyBytes,
-	"/api/v1/nodes/:id/files": maxFileOpBodyBytes,
+	"/api/auth/login":          maxPublicBodyBytes,
+	"/api/auth/cli/exchange":   maxPublicBodyBytes,
+	"/api/auth/totp/verify":    maxPublicBodyBytes,
+	"/api/auth/totp/enroll":    maxPublicBodyBytes,
+	"/api/auth/oidc/challenge": maxPublicBodyBytes,
+	"/api/v1/nodes/:id/files":  maxFileOpBodyBytes,
 }
 
 // SetupRouter creates and configures the Gin router with all routes.
@@ -96,7 +97,7 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	r := gin.New()
 	// Not gin.Default(): its logger and recovery print query strings and
 	// headers, which is where agents carry their credentials.
-	r.Use(middleware.AccessLog(gin.DefaultWriter), middleware.Recovery())
+	r.Use(middleware.JoinForwardedFor(), middleware.AccessLog(gin.DefaultWriter), middleware.Recovery())
 
 	// Trust loopback + RFC1918 ranges. The server binds to 127.0.0.1 on the
 	// host (see docker-compose.yaml) and only to the container interface
@@ -104,7 +105,8 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	// are the host-side reverse proxy (often arriving as the docker bridge
 	// gateway, e.g. 172.22.0.1) or sibling containers — both trusted.
 	// Public callers can't reach the listening port without traversing the
-	// proxy, so X-Forwarded-For stays unspoofable.
+	// proxy, so X-Forwarded-For stays unspoofable. The rate limiter and the
+	// audit log's source addresses (middleware.SourceIP) both rest on this.
 	_ = r.SetTrustedProxies([]string{
 		"127.0.0.1", "::1",
 		"10.0.0.0/8",
@@ -125,16 +127,18 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	// Each login attempt costs a bcrypt comparison, and each correct one can push
 	// out the user's oldest open challenge, so attempts are limited per address.
 	api.POST("/auth/login", middleware.RateLimit(20, time.Minute), LoginHandler(deps))
-	// The second step of a password login. Public because there is no session
-	// yet; what authorizes the caller is the challenge token that a correct
-	// password earned. The limiter is on top of the per-challenge and per-user
-	// failure counts in auth.SecondFactor.
+	// The second step of a login. Public because there is no session yet; what
+	// authorizes the caller is the challenge token that a correct password or a
+	// completed single sign-on earned. The limiter is on top of the per-challenge
+	// and per-user failure counts in auth.SecondFactor.
 	codeLimit := middleware.RateLimit(30, time.Minute)
 	api.POST("/auth/totp/verify", codeLimit, VerifyTOTP(deps))
 	api.POST("/auth/totp/enroll", codeLimit, EnrollTOTP(deps))
 	api.GET("/auth/oidc/status", OIDCStatus(deps))
 	api.GET("/auth/oidc/login", OIDCLogin(deps))
-	api.GET("/auth/oidc/callback", OIDCCallback(deps))
+	// Anyone can call this, and each call that fails leaves an audit row.
+	api.GET("/auth/oidc/callback", middleware.RateLimit(30, time.Minute), OIDCCallback(deps))
+	api.POST("/auth/oidc/challenge", codeLimit, OIDCChallenge(deps))
 
 	// CLI login: the exchange is public because the caller is a `tolato auth
 	// login` that has no credential yet. Its authorization to be here is the

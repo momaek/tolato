@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	agentnode "github.com/momaek/tolato/server/internal/node"
 	"github.com/momaek/tolato/server/internal/redact"
@@ -65,8 +64,7 @@ func RotateNodeSecret(deps *Deps) gin.HandlerFunc {
 		}
 
 		audit := func(outcome string) error {
-			entry := rotationAudit(n, rotation.RotationID, outcome)
-			entry.UserID, entry.Actor, entry.Source = middleware.CurrentUserID(c), middleware.CurrentUsername(c), "webui"
+			entry := rotationAudit(auditBy(c, "webui"), n, rotation.RotationID, outcome)
 			return store.CreateAuditLog(entry)
 		}
 		// Persist the attempt first; an unaudited rotation must not happen.
@@ -105,12 +103,12 @@ func rotateError(c *gin.Context, status int, code, msg string) {
 	c.JSON(status, model.ErrorResponse{Error: code, Message: msg})
 }
 
-func rotationAudit(n *model.Node, rotationID, outcome string) *model.AuditLog {
-	return &model.AuditLog{
-		NodeID: n.ID, NodeName: n.Name,
-		Command:  "rotate-secret: " + outcome,
-		Metadata: map[string]string{"rotation_id": rotationID},
-	}
+// rotationAudit completes entry, which says who and from where.
+func rotationAudit(entry *model.AuditLog, n *model.Node, rotationID, outcome string) *model.AuditLog {
+	entry.NodeID, entry.NodeName = n.ID, n.Name
+	entry.Command = "rotate-secret: " + outcome
+	entry.Metadata = map[string]string{"rotation_id": rotationID}
+	return entry
 }
 
 type rotationOutcome string

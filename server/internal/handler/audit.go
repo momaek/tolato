@@ -81,7 +81,8 @@ func ListAuditLogs(deps *Deps) gin.HandlerFunc {
 
 		filter := store.AuditLogFilter{
 			ID: q.ID, NodeID: q.NodeID, Keyword: q.Keyword, From: fromTime, To: toTime, Metadata: metadata,
-			// Being granted every node doesn't make other people's accounts visible.
+			// Being granted every node doesn't make other people's logins and
+			// keys visible.
 			NodesOnly: !middleware.IsAdmin(c),
 		}
 		logs, total, err := store.ListAuditLogsScoped(q.Page, q.PageSize, filter, visibleIDs, unrestricted)
@@ -131,6 +132,7 @@ func auditLogItem(l model.AuditLog) model.AuditLogItem {
 		DurationMS:     l.DurationMS,
 		Confirmed:      l.Confirmed,
 		Source:         l.Source,
+		SourceIP:       l.SourceIP,
 		Metadata:       l.Metadata,
 		CreatedAt:      l.CreatedAt,
 	}

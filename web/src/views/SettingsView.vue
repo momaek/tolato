@@ -58,9 +58,11 @@ import {
 } from '@/services/api'
 import { useAppStore } from '@/stores/app'
 import TwoFactorSettings from '@/components/auth/TwoFactorSettings.vue'
+import { API_KEY_DAYS, DEFAULT_API_KEY_DAYS, apiKeyState, isUnlimitedKey } from '@/lib/apiKey'
 import { useOnboardingStore } from '@/stores/onboarding'
 import type { GroupItem } from '@/types/api'
 import type {
+  APIKeyListItem,
   APIKeyPermission,
   LLMSettings,
   SecuritySettings,
@@ -393,10 +395,11 @@ async function testChannel(ch: NotifyChannel) {
 }
 
 // API Keys
-const apiKeys = ref<any[]>([])
+const apiKeys = ref<APIKeyListItem[]>([])
 const showCreateKeyDialog = ref(false)
 const newKeyName = ref('')
 const newKeyPermission = ref<APIKeyPermission>('readonly')
+const newKeyDays = ref(String(DEFAULT_API_KEY_DAYS))
 const createdKey = ref<string | null>(null)
 const keyCopied = ref(false)
 
@@ -681,11 +684,13 @@ async function handleCreateKey() {
     const res = await createAPIKey({
       name: newKeyName.value.trim(),
       permission: newKeyPermission.value,
+      expires_in_days: Number(newKeyDays.value),
     })
     createdKey.value = res.key
     apiKeys.value = await getAPIKeys()
     newKeyName.value = ''
     newKeyPermission.value = 'readonly'
+    newKeyDays.value = String(DEFAULT_API_KEY_DAYS)
   } catch {
     toast.error(t('settings.saveFailed'))
   }
@@ -1568,6 +1573,14 @@ function closeCreateDialog() {
 
         <Separator />
 
+        <p
+          v-if="apiKeys.some(isUnlimitedKey)"
+          class="rounded-lg p-3 text-sm"
+          style="background-color: var(--color-warning); color: var(--color-warning-foreground)"
+        >
+          {{ $t('settings.apiKeys.unlimitedWarning') }}
+        </p>
+
         <Table>
           <TableHeader>
             <TableRow>
@@ -1576,6 +1589,7 @@ function closeCreateDialog() {
               <TableHead>{{ $t('settings.apiKeys.key') }}</TableHead>
               <TableHead>{{ $t('settings.apiKeys.permission') }}</TableHead>
               <TableHead>{{ $t('common.status') }}</TableHead>
+              <TableHead>{{ $t('settings.apiKeys.expires') }}</TableHead>
               <TableHead>{{ $t('settings.apiKeys.lastUsed') }}</TableHead>
               <TableHead>{{ $t('common.actions') }}</TableHead>
             </TableRow>
@@ -1587,9 +1601,25 @@ function closeCreateDialog() {
               <TableCell class="font-mono text-xs">{{ key.key_prefix }}...</TableCell>
               <TableCell><Badge variant="secondary">{{ key.permission }}</Badge></TableCell>
               <TableCell>
-                <Badge :variant="key.status === 'active' ? 'default' : 'secondary'">
-                  {{ key.status }}
+                <Badge
+                  v-if="apiKeyState(key) === 'expiring'"
+                  style="background-color: var(--color-warning); color: var(--color-warning-foreground)"
+                >
+                  {{ $t('settings.apiKeys.states.expiring') }}
                 </Badge>
+                <Badge v-else :variant="key.status === 'active' ? 'default' : 'secondary'">
+                  {{ $t(`settings.apiKeys.states.${key.status}`) }}
+                </Badge>
+              </TableCell>
+              <TableCell class="text-xs" style="color: var(--muted-foreground)">
+                <template v-if="key.expires_at">{{ new Date(key.expires_at).toLocaleString() }}</template>
+                <Badge
+                  v-else-if="isUnlimitedKey(key)"
+                  style="background-color: var(--color-warning); color: var(--color-warning-foreground)"
+                >
+                  {{ $t('settings.apiKeys.unlimited') }}
+                </Badge>
+                <template v-else>—</template>
               </TableCell>
               <TableCell class="text-xs" style="color: var(--muted-foreground)">
                 {{ key.last_used_at ? new Date(key.last_used_at).toLocaleDateString() : $t('common.never') }}
@@ -1606,7 +1636,7 @@ function closeCreateDialog() {
               </TableCell>
             </TableRow>
             <TableRow v-if="apiKeys.length === 0">
-              <TableCell :colspan="isAdmin ? 7 : 6" class="text-center py-8 text-sm" style="color: var(--muted-foreground)">
+              <TableCell :colspan="isAdmin ? 8 : 7" class="text-center py-8 text-sm" style="color: var(--muted-foreground)">
                 {{ $t('settings.apiKeys.noKeys') }}
               </TableCell>
             </TableRow>
@@ -1665,11 +1695,11 @@ function closeCreateDialog() {
               {{ $t('settings.account.changePassword') }}
             </Button>
           </div>
-
-          <Separator />
-
-          <TwoFactorSettings />
         </template>
+
+        <Separator />
+
+        <TwoFactorSettings />
 
         <Separator />
 
@@ -1712,6 +1742,22 @@ function closeCreateDialog() {
                 </Select>
                 <p class="text-xs" style="color: var(--muted-foreground)">
                   {{ $t('settings.apiKeys.permissionHelp') }}
+                </p>
+              </div>
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{{ $t('settings.apiKeys.expiry') }}</label>
+                <Select v-model="newKeyDays">
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="days in API_KEY_DAYS" :key="days" :value="String(days)">
+                      {{ $t('settings.apiKeys.days', { count: days }) }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p class="text-xs" style="color: var(--muted-foreground)">
+                  {{ $t('settings.apiKeys.expiryHelp') }}
                 </p>
               </div>
             </div>

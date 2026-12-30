@@ -200,6 +200,7 @@ func ExternalExecuteCommand(deps *Deps) gin.HandlerFunc {
 				Actor:    middleware.CurrentUsername(c),
 				Command:  req.Command,
 				Source:   externalSource(c),
+				SourceIP: middleware.SourceIP(c),
 				APIKeyID: &apiKeyID,
 				Metadata: req.Metadata,
 			})
@@ -221,6 +222,7 @@ func ExternalExecuteCommand(deps *Deps) gin.HandlerFunc {
 			DurationMS: &result.DurationMS,
 			Confirmed:  req.Confirm,
 			Source:     externalSource(c),
+			SourceIP:   middleware.SourceIP(c),
 			APIKeyID:   &apiKeyID,
 			Metadata:   req.Metadata,
 		}

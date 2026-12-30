@@ -40,9 +40,9 @@ const (
 	LoginTOTPEnrollmentRequired = "totp_enrollment_required"
 )
 
-// LoginChallengeResponse is all a correct password earns: a short-lived token
-// good for nothing but the second step. Enrollment is set when the account has
-// no authenticator yet (or is moving to a new one).
+// LoginChallengeResponse is all a correct password or a completed single sign-on
+// earns: a short-lived token good for nothing but the second step. Enrollment is
+// set when the account has no authenticator yet (or is moving to a new one).
 type LoginChallengeResponse struct {
 	Status         string          `json:"status"`
 	ChallengeToken string          `json:"challenge_token"`
@@ -65,8 +65,8 @@ type LoginSecondStepRequest struct {
 
 // POST /api/auth/totp/rebind and /api/auth/totp/recovery-codes
 type TOTPReauthRequest struct {
-	Password string `json:"password" binding:"required"`
-	Code     string `json:"code" binding:"required"` // 6 digits or a recovery code
+	Password string `json:"password"`                // unused by single sign-on accounts, which have none
+	Code     string `json:"code" binding:"required"` // 6 digits, or a recovery code alongside a password
 }
 
 type RecoveryCodesResponse struct {
@@ -600,7 +600,8 @@ type AuditLogItem struct {
 	Truncated  bool              `json:"truncated,omitempty"`
 	DurationMS *int64            `json:"duration_ms,omitempty"`
 	Confirmed  bool              `json:"confirmed"`
-	Source     string            `json:"source"` // webui, terminal, api, cli
+	Source     string            `json:"source"`    // webui, terminal, api, cli
+	SourceIP   string            `json:"source_ip"` // empty if not known
 	Metadata   map[string]string `json:"metadata,omitempty"`
 	CreatedAt  time.Time         `json:"created_at"`
 }

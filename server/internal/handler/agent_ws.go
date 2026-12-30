@@ -142,8 +142,7 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 				log.Printf("Agent secret rotated: node=%s rotation=%s", node.ID, rotationID)
 				// Whoever is still connected did so with the secret that just died.
 				deps.NodeManager.CloseConn(node.ID)
-				entry := rotationAudit(node, rotationID, "committed")
-				entry.Source = "agent"
+				entry := rotationAudit(auditBy(c, "agent"), node, rotationID, "committed")
 				if err := store.CreateAuditLog(entry); err != nil {
 					log.Printf("Failed to audit secret rotation: node=%s: %v", node.ID, err)
 				}
@@ -293,7 +292,7 @@ func AgentWSHandler(deps *Deps) gin.HandlerFunc {
 				return
 			}
 			geo, _ := deps.GeoIP.Lookup(reg.IP)
-			node, err := store.CreateNodeFromRegistration(reg, regToken.AliasPrefix, agentSecret, geo)
+			node, err := store.CreateNodeFromRegistration(reg, regToken, agentSecret, geo, auditBy(c, "agent"))
 			if err != nil {
 				log.Printf("Failed to create node: %v", err)
 				errMsg := model.WSMessage{Type: "error", Payload: map[string]string{"message": "registration failed"}}

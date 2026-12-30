@@ -68,7 +68,7 @@ func ExternalService(deps *Deps) gin.HandlerFunc {
 				return
 			}
 			key := c.GetString("api_key_id")
-			entry := &model.AuditLog{NodeID: id, NodeName: n.Name, UserID: middleware.CurrentUserID(c), Actor: middleware.CurrentUsername(c), APIKeyID: &key, Source: externalSource(c), Command: fmt.Sprintf("service:%s patato-node", req.Action)}
+			entry := &model.AuditLog{NodeID: id, NodeName: n.Name, UserID: middleware.CurrentUserID(c), Actor: middleware.CurrentUsername(c), APIKeyID: &key, Source: externalSource(c), SourceIP: middleware.SourceIP(c), Command: fmt.Sprintf("service:%s patato-node", req.Action)}
 			if err := store.CreateAuditLog(entry); err != nil {
 				internalError(c, "failed to audit service change")
 				return

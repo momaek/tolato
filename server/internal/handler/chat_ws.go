@@ -14,6 +14,7 @@ import (
 	"github.com/momaek/tolato/server/internal/agent"
 	"github.com/momaek/tolato/server/internal/authz"
 	"github.com/momaek/tolato/server/internal/llm"
+	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	"github.com/momaek/tolato/server/internal/security"
 	"github.com/momaek/tolato/server/internal/store"
@@ -49,6 +50,8 @@ const (
 // The client must send this within 10 seconds, otherwise the connection is closed.
 func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		sourceIP := middleware.SourceIP(c)
+
 		// Upgrade to WebSocket first (no auth required yet)
 		conn, err := chatUpgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
@@ -171,7 +174,7 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 		defer cancel()
 
 		// Reader loop: reads messages from frontend
-		chatReadLoop(ctx, session, deps, user, loops, eventCh, &runnersWG)
+		chatReadLoop(ctx, session, deps, user, sourceIP, loops, eventCh, &runnersWG)
 	}
 }
 
@@ -250,7 +253,7 @@ type chatInbound struct {
 	Payload        json.RawMessage `json:"payload,omitempty"`
 }
 
-func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, user *model.User, loops *loopRegistry, eventCh chan any, runnersWG *sync.WaitGroup) {
+func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, user *model.User, sourceIP string, loops *loopRegistry, eventCh chan any, runnersWG *sync.WaitGroup) {
 	conn := session.Conn()
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -272,7 +275,7 @@ func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, user *m
 				log.Printf("[chat_ws] bad user_message payload: %v", err)
 				continue
 			}
-			handleUserMessage(ctx, deps, user, loops, eventCh, runnersWG, msg.ConversationID, evt)
+			handleUserMessage(ctx, deps, user, sourceIP, loops, eventCh, runnersWG, msg.ConversationID, evt)
 		case model.WSTypeConfirmResponse:
 			var evt model.WSConfirmResponseEvent
 			if err := json.Unmarshal(msg.Payload, &evt); err != nil {
@@ -288,7 +291,7 @@ func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, user *m
 	}
 }
 
-func handleUserMessage(ctx context.Context, deps *Deps, user *model.User, loops *loopRegistry, eventCh chan any, runnersWG *sync.WaitGroup, convID string, evt model.WSUserMessageEvent) {
+func handleUserMessage(ctx context.Context, deps *Deps, user *model.User, sourceIP string, loops *loopRegistry, eventCh chan any, runnersWG *sync.WaitGroup, convID string, evt model.WSUserMessageEvent) {
 	if convID == "" {
 		log.Printf("[chat_ws] user_message missing conversation_id")
 		return
@@ -328,7 +331,7 @@ func handleUserMessage(ctx context.Context, deps *Deps, user *model.User, loops 
 	// is never even offered the node-mutating tools.
 	llmClient := llm.NewClient(llmCfg, agent.ToolDefsFor(subject.IsAdmin))
 	secChecker := security.NewChecker(deps.Settings)
-	toolExec := agent.NewToolExecutor(deps.NodeManager, secChecker, deps.Settings, chatSettings.OutputTruncateLines, subject)
+	toolExec := agent.NewToolExecutor(deps.NodeManager, secChecker, deps.Settings, chatSettings.OutputTruncateLines, subject, sourceIP)
 	promptBuilder := agent.NewPromptBuilder()
 
 	// Decide whether to auto-generate a title for this conversation. Done

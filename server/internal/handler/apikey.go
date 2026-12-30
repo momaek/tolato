@@ -3,7 +3,9 @@ package handler
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -15,6 +17,8 @@ import (
 type CreateAPIKeyRequest struct {
 	Name       string `json:"name" binding:"required"`
 	Permission string `json:"permission" binding:"required"` // readonly, writable
+	// ExpiresInDays is required; see validAPIKeyDays.
+	ExpiresInDays *int `json:"expires_in_days"`
 }
 
 type CreateAPIKeyResponse struct {
@@ -23,6 +27,7 @@ type CreateAPIKeyResponse struct {
 	Key        string `json:"key"` // shown only once
 	KeyPrefix  string `json:"key_prefix"`
 	Permission string `json:"permission"`
+	ExpiresAt  string `json:"expires_at"`
 }
 
 type APIKeyListItem struct {
@@ -31,9 +36,54 @@ type APIKeyListItem struct {
 	OwnerUsername string  `json:"owner_username,omitempty"` // set for admins, who see every key
 	KeyPrefix     string  `json:"key_prefix"`
 	Permission    string  `json:"permission"`
-	Status        string  `json:"status"`
+	Status        string  `json:"status"`               // active, expired, revoked
+	ExpiresAt     *string `json:"expires_at,omitempty"` // absent on keys from before keys had to expire
 	LastUsedAt    *string `json:"last_used_at,omitempty"`
 	CreatedAt     string  `json:"created_at"`
+}
+
+// apiKeyTime is how the API key endpoints write times.
+const apiKeyTime = "2006-01-02T15:04:05Z07:00"
+
+// validAPIKeyDays returns the lifetime a request asked for. If it asked for
+// none, or one out of range, it answers 400 and returns false: there is no
+// default, so that nobody ends up with an expiry they didn't choose.
+func validAPIKeyDays(c *gin.Context, days *int) (int, bool) {
+	if days == nil || *days < model.MinAPIKeyDays || *days > model.MaxAPIKeyDays {
+		c.JSON(http.StatusBadRequest, model.ErrorResponse{
+			Error: "invalid_expiry",
+			Message: fmt.Sprintf("expires_in_days is required and must be between %d and %d; keys that never expire are not allowed",
+				model.MinAPIKeyDays, model.MaxAPIKeyDays),
+		})
+		return 0, false
+	}
+	return *days, true
+}
+
+// issueAPIKey creates a key that expires the given number of days from now. The
+// returned string is the only copy of the key itself. audit is as for
+// store.CreateAPIKey.
+func issueAPIKey(ownerID, name, permission string, days int, audit *model.AuditLog) (*model.APIKey, string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, "", err
+	}
+	keyStr := "tlat_" + hex.EncodeToString(raw)
+	expiresAt := time.Now().Add(time.Duration(days) * 24 * time.Hour)
+	key := &model.APIKey{
+		ID:          uuid.New().String(),
+		Name:        name,
+		OwnerUserID: ownerID,
+		KeyHash:     middleware.HashAPIKey(keyStr),
+		KeyPrefix:   keyStr[:12],
+		Permission:  permission,
+		Status:      "active",
+		ExpiresAt:   &expiresAt,
+	}
+	if err := store.CreateAPIKey(key, audit); err != nil {
+		return nil, "", err
+	}
+	return key, keyStr, nil
 }
 
 // CreateAPIKey generates a new API key.
@@ -50,24 +100,13 @@ func CreateAPIKey(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		// Generate random API key
-		rawKey := make([]byte, 32)
-		rand.Read(rawKey)
-		keyStr := "tlat_" + hex.EncodeToString(rawKey)
-		keyHash := middleware.HashAPIKey(keyStr)
-		keyPrefix := keyStr[:12]
-
-		apiKey := &model.APIKey{
-			ID:          uuid.New().String(),
-			Name:        req.Name,
-			OwnerUserID: middleware.CurrentUserID(c),
-			KeyHash:     keyHash,
-			KeyPrefix:   keyPrefix,
-			Permission:  req.Permission,
-			Status:      "active",
+		days, ok := validAPIKeyDays(c, req.ExpiresInDays)
+		if !ok {
+			return
 		}
 
-		if err := store.CreateAPIKey(apiKey); err != nil {
+		apiKey, keyStr, err := issueAPIKey(middleware.CurrentUserID(c), req.Name, req.Permission, days, auditBy(c, "webui"))
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{Error: "db_error", Message: "Failed to create API key"})
 			return
 		}
@@ -76,8 +115,9 @@ func CreateAPIKey(deps *Deps) gin.HandlerFunc {
 			ID:         apiKey.ID,
 			Name:       apiKey.Name,
 			Key:        keyStr,
-			KeyPrefix:  keyPrefix,
+			KeyPrefix:  apiKey.KeyPrefix,
 			Permission: apiKey.Permission,
+			ExpiresAt:  apiKey.ExpiresAt.Format(apiKeyTime),
 		})
 	}
 }
@@ -114,6 +154,7 @@ func ListAPIKeys(deps *Deps) gin.HandlerFunc {
 			}
 		}
 
+		now := time.Now()
 		items := make([]APIKeyListItem, 0, len(keys))
 		for _, k := range keys {
 			item := APIKeyListItem{
@@ -123,10 +164,17 @@ func ListAPIKeys(deps *Deps) gin.HandlerFunc {
 				KeyPrefix:     k.KeyPrefix,
 				Permission:    k.Permission,
 				Status:        k.Status,
-				CreatedAt:     k.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+				CreatedAt:     k.CreatedAt.Format(apiKeyTime),
+			}
+			if k.Status == "active" && k.Expired(now) {
+				item.Status = "expired"
+			}
+			if k.ExpiresAt != nil {
+				s := k.ExpiresAt.Format(apiKeyTime)
+				item.ExpiresAt = &s
 			}
 			if k.LastUsedAt != nil {
-				s := k.LastUsedAt.Format("2006-01-02T15:04:05Z07:00")
+				s := k.LastUsedAt.Format(apiKeyTime)
 				item.LastUsedAt = &s
 			}
 			items = append(items, item)

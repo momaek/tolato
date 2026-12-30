@@ -27,16 +27,19 @@ type ToolExecutor struct {
 	settings        *settings.Cache
 	truncateLines   int
 	subject         authz.Subject
+	sourceIP        string
 }
 
-// NewToolExecutor creates a new ToolExecutor acting as `subject`.
-func NewToolExecutor(nm *node.NodeManager, sc *security.Checker, sCache *settings.Cache, truncateLines int, subject authz.Subject) *ToolExecutor {
+// NewToolExecutor creates a new ToolExecutor acting as `subject`, who is
+// connected from sourceIP.
+func NewToolExecutor(nm *node.NodeManager, sc *security.Checker, sCache *settings.Cache, truncateLines int, subject authz.Subject, sourceIP string) *ToolExecutor {
 	return &ToolExecutor{
 		nodeManager:     nm,
 		securityChecker: sc,
 		settings:        sCache,
 		truncateLines:   truncateLines,
 		subject:         subject,
+		sourceIP:        sourceIP,
 	}
 }
 
@@ -478,6 +481,7 @@ func (te *ToolExecutor) executeCommand(ctx context.Context, nodeID, command stri
 			NodeName: nodeName,
 			Command:  command,
 			Source:   "webui",
+			SourceIP: te.sourceIP,
 		})
 		errMsg := fmt.Sprintf("command execution failed: %s", err.Error())
 		return &model.ToolResultItem{Data: map[string]any{"error": errMsg}}
@@ -499,6 +503,7 @@ func (te *ToolExecutor) executeCommand(ctx context.Context, nodeID, command stri
 		DurationMS: &result.DurationMS,
 		Confirmed:  true,
 		Source:     "webui",
+		SourceIP:   te.sourceIP,
 	})
 
 	return &model.ToolResultItem{
