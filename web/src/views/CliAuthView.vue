@@ -19,6 +19,7 @@ import { Terminal, Loader2, ShieldCheck } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { authorizeCLI } from '@/services/api'
+import { API_KEY_DAYS, DEFAULT_API_KEY_DAYS } from '@/lib/apiKey'
 import { useAppStore } from '@/stores/app'
 
 const { t } = useI18n()
@@ -31,6 +32,7 @@ const codeChallenge = String(route.query.code_challenge ?? '')
 const label = String(route.query.label ?? '')
 
 const permission = ref<'readonly' | 'writable'>('readonly')
+const expiresInDays = ref<number>(DEFAULT_API_KEY_DAYS)
 const submitting = ref(false)
 const error = ref('')
 
@@ -69,6 +71,7 @@ async function approve() {
       code_challenge: codeChallenge,
       label,
       permission: permission.value,
+      expires_in_days: expiresInDays.value,
     })
     leave(state ? { code, state } : { code })
   } catch (err: unknown) {
@@ -134,6 +137,22 @@ function deny() {
             </span>
           </label>
         </div>
+
+        <fieldset class="space-y-2">
+          <legend class="text-sm font-medium">{{ $t('cliAuth.expiry') }}</legend>
+          <div class="flex flex-wrap gap-2">
+            <label
+              v-for="days in API_KEY_DAYS"
+              :key="days"
+              class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm"
+              style="border-color: var(--border)"
+            >
+              <input v-model="expiresInDays" type="radio" name="expiry" :value="days" />
+              {{ $t('settings.apiKeys.days', { count: days }) }}
+            </label>
+          </div>
+          <p class="text-xs" style="color: var(--muted-foreground)">{{ $t('cliAuth.expiryHint') }}</p>
+        </fieldset>
 
         <p v-if="error" class="text-sm" style="color: var(--color-error-foreground)">{{ error }}</p>
 

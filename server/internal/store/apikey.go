@@ -1,11 +1,22 @@
 package store
 
 import (
+	"errors"
+	"time"
+
 	"github.com/momaek/tolato/server/internal/model"
 )
 
-// CreateAPIKey creates a new API key record.
+// ErrAPIKeyExpiry means a key was about to be stored without a usable expiry.
+var ErrAPIKeyExpiry = errors.New("an API key must expire within the allowed range")
+
+// CreateAPIKey creates a new API key record. Every way of issuing a key ends
+// here, so this is where a key that never expires is ruled out.
 func CreateAPIKey(key *model.APIKey) error {
+	now := time.Now()
+	if key.ExpiresAt == nil || key.Expired(now) || key.ExpiresAt.After(now.Add(model.MaxAPIKeyDays*24*time.Hour)) {
+		return ErrAPIKeyExpiry
+	}
 	return DB.Create(key).Error
 }
 

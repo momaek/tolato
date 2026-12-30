@@ -254,7 +254,7 @@ function formatDate(value?: string) {
             {{ user.username }}
             <Badge v-if="isSelf(user)" variant="secondary" class="ml-2">{{ $t('users.you') }}</Badge>
             <Badge v-if="user.auth_source === 'oidc'" variant="outline" class="ml-2">SSO</Badge>
-            <Badge v-else :variant="user.totp_enabled ? 'secondary' : 'outline'" class="ml-2">
+            <Badge :variant="user.totp_enabled ? 'secondary' : 'outline'" class="ml-2">
               {{ user.totp_enabled ? $t('users.twoFactor') : $t('users.twoFactorOff') }}
             </Badge>
           </TableCell>
@@ -310,7 +310,7 @@ function formatDate(value?: string) {
               </Button>
               <!-- One's own is changed under Settings, which asks for proof. -->
               <Button
-                v-if="user.auth_source === 'local' && user.totp_enabled"
+                v-if="user.totp_enabled"
                 size="icon-sm"
                 variant="ghost"
                 :disabled="isSelf(user)"

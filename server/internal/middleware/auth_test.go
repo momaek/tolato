@@ -8,6 +8,24 @@ import (
 	"github.com/momaek/tolato/server/internal/model"
 )
 
+func TestValidForWantsASecondFactor(t *testing.T) {
+	u := &model.User{ID: "u", SessionEpoch: 3}
+	for method, want := range map[string]bool{
+		AuthMethodTOTP:     true,
+		AuthMethodOIDCTOTP: true,
+		"oidc":             false, // what single sign-on alone used to give
+		"pwd":              false,
+		"":                 false,
+	} {
+		if got := (&Claims{UserID: "u", AuthMethod: method, Epoch: 3}).ValidFor(u); got != want {
+			t.Errorf("method %q: valid = %v", method, got)
+		}
+		if (&Claims{UserID: "u", AuthMethod: method, Epoch: 2}).ValidFor(u) {
+			t.Errorf("method %q: an ended session is valid", method)
+		}
+	}
+}
+
 func TestParseTokenStringPinsAlgorithmAndIssuer(t *testing.T) {
 	old := JWTSecret
 	JWTSecret = "test-jwt"

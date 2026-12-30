@@ -20,19 +20,20 @@ import (
 // Routes reachable with no credential at all. Anything new here is a decision
 // about the public attack surface and must be added deliberately.
 var publicRoutes = map[string]bool{
-	"POST /api/auth/login":        true,
-	"POST /api/auth/totp/verify":  true, // guarded by the challenge a correct password earned
-	"POST /api/auth/totp/enroll":  true, // same
-	"GET /api/auth/oidc/status":   true,
-	"GET /api/auth/oidc/login":    true,
-	"GET /api/auth/oidc/callback": true,
-	"POST /api/auth/cli/exchange": true, // guarded by a one-minute single-use code + PKCE
-	"GET /install.sh":             true,
-	"GET /skill.md":               true,
-	"GET /releases/*path":         true,
-	"GET /ws/agent":               true, // agent token auth inside the handler
-	"GET /ws/chat":                true, // JWT checked in-band (AuthenticateToken)
-	"GET /ws/terminal":            true, // JWT checked in-band (AuthenticateToken)
+	"POST /api/auth/login":          true,
+	"POST /api/auth/totp/verify":    true, // guarded by the challenge a correct password earned
+	"POST /api/auth/totp/enroll":    true, // same
+	"GET /api/auth/oidc/status":     true,
+	"GET /api/auth/oidc/login":      true,
+	"GET /api/auth/oidc/callback":   true,
+	"POST /api/auth/oidc/challenge": true, // guarded by the one-time cookie a completed SSO earned
+	"POST /api/auth/cli/exchange":   true, // guarded by a one-minute single-use code + PKCE
+	"GET /install.sh":               true,
+	"GET /skill.md":                 true,
+	"GET /releases/*path":           true,
+	"GET /ws/agent":                 true, // agent token auth inside the handler
+	"GET /ws/chat":                  true, // JWT checked in-band (AuthenticateToken)
+	"GET /ws/terminal":              true, // JWT checked in-band (AuthenticateToken)
 }
 
 // Instance configuration and the permission model are admin-only. API keys are

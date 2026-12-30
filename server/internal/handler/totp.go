@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// respondChallenge answers a correct password.
+// respondChallenge answers a correct password or a completed single sign-on.
 func respondChallenge(c *gin.Context, ch *auth.Challenge) {
 	resp := model.LoginChallengeResponse{
 		Status:         model.LoginTOTPRequired,
@@ -30,7 +30,13 @@ func respondChallenge(c *gin.Context, ch *auth.Challenge) {
 
 // issueSession mints a session for a user who has passed the second step.
 func issueSession(c *gin.Context, user *model.User, recoveryCodes []string) {
-	token, expiresAt, err := middleware.GenerateToken(user, middleware.AuthMethodTOTP)
+	// An SSO account has no other way to start a login, and a local one can't
+	// use SSO without becoming an SSO account first.
+	method := middleware.AuthMethodTOTP
+	if user.AuthSource == model.AuthSourceOIDC {
+		method = middleware.AuthMethodOIDCTOTP
+	}
+	token, expiresAt, err := middleware.GenerateToken(user, method)
 	if err != nil {
 		internalError(c, "failed to generate token")
 		return
@@ -145,7 +151,7 @@ func ResetUserTOTP(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		// For oneself this would let a stolen session swap the second factor
-		// without proving anything. RebindTOTP asks for the password and a code.
+		// without proving anything. RebindTOTP asks for proof.
 		if id == middleware.CurrentUserID(c) {
 			c.JSON(http.StatusConflict, model.ErrorResponse{
 				Error:   "conflict",

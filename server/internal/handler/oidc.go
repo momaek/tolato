@@ -13,18 +13,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/momaek/tolato/server/internal/auth"
-	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	"github.com/momaek/tolato/server/internal/settings"
 	"github.com/momaek/tolato/server/internal/store"
 )
 
-// Cookies holding the one-attempt CSRF state and replay nonce. They are set
-// just before the redirect to the IdP and cleared on return.
+// Cookies for one sign-in attempt. State (CSRF) and nonce (replay) are set just
+// before the redirect to the IdP and cleared on return. The handoff cookie takes
+// over from there: it carries the outcome to OIDCChallenge. All are HttpOnly, so
+// scripts never see them, and none of it appears in a URL.
 const (
-	oidcStateCookie  = "tolato_oidc_state"
-	oidcNonceCookie  = "tolato_oidc_nonce"
-	oidcCookieMaxAge = 600 // seconds; a login attempt that takes longer has failed
+	oidcStateCookie   = "tolato_oidc_state"
+	oidcNonceCookie   = "tolato_oidc_nonce"
+	oidcHandoffCookie = "tolato_oidc_handoff"
+	oidcCookieMaxAge  = 600 // seconds; a login attempt that takes longer has failed
 )
 
 // oidcCallbackPath is where the IdP sends the browser back. Also shown in the
@@ -95,15 +97,15 @@ func OIDCLogin(deps *Deps) gin.HandlerFunc {
 }
 
 // OIDCCallback handles GET /api/auth/oidc/callback: it validates the round
-// trip, resolves the local account, and hands the session token to the SPA.
+// trip, resolves the local account, and sends the browser on to the second step.
+// The identity provider's word never yields a session by itself.
 func OIDCCallback(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Clear the one-attempt cookies whatever the outcome, so a failed or
-		// replayed attempt can't reuse them.
-		defer func() {
-			clearOIDCCookie(c, oidcStateCookie)
-			clearOIDCCookie(c, oidcNonceCookie)
-		}()
+		// replayed attempt can't reuse them. Not deferred: by then the redirect
+		// has been written, and it would be too late for a header.
+		clearOIDCCookie(c, oidcStateCookie)
+		clearOIDCCookie(c, oidcNonceCookie)
 
 		if errParam := c.Query("error"); errParam != "" {
 			log.Printf("[oidc] provider returned error: %s", errParam)
@@ -162,7 +164,7 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		// Re-derive IdP-managed group membership before minting the session, so
+		// Re-derive IdP-managed group membership before going on, so
 		// this login already reflects any change made in the directory.
 		added, removed, err := auth.SyncOIDCGroups(user.ID, identity, s)
 		if err != nil {
@@ -174,20 +176,35 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 			log.Printf("[oidc] group sync for %s: +%d -%d", user.Username, len(added), len(removed))
 		}
 
-		token, expiresAt, err := middleware.GenerateToken(user, middleware.AuthMethodOIDC)
+		handoff, err := deps.TOTP.BeginSSO(user)
 		if err != nil {
+			log.Printf("[oidc] failed to start second step for %s: %v", user.ID, err)
 			redirectToLoginError(c, "sso_failed")
 			return
 		}
-		touchLastLogin(user)
+		setOIDCCookie(c, oidcHandoffCookie, handoff)
+		c.Header("Cache-Control", "no-store")
+		c.Redirect(http.StatusFound, "/login?sso=1")
+	}
+}
 
-		// The token travels in the URL fragment, not the query string: fragments
-		// are never sent to a server, kept out of access logs, and stripped from
-		// the Referer header. The SPA reads it, stores it, and clears the hash.
-		frag := url.Values{}
-		frag.Set("token", token)
-		frag.Set("expires_at", expiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"))
-		c.Redirect(http.StatusFound, "/login#"+frag.Encode())
+// OIDCChallenge handles POST /api/auth/oidc/challenge: the login page, back from
+// OIDCCallback, trades the handoff cookie for the second step of the login. The
+// answer is what a correct password gets from LoginHandler. Works once.
+func OIDCChallenge(deps *Deps) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		handoff, err := c.Cookie(oidcHandoffCookie)
+		clearOIDCCookie(c, oidcHandoffCookie)
+		if err != nil || handoff == "" {
+			secondFactorError(c, auth.ErrChallengeInvalid)
+			return
+		}
+		ch, err := deps.TOTP.RedeemSSO(handoff)
+		if err != nil {
+			secondFactorError(c, err)
+			return
+		}
+		respondChallenge(c, ch)
 	}
 }
 

@@ -43,8 +43,9 @@ func ResolveOIDCUser(id *OIDCIdentity, s model.OIDCSettings) (*model.User, error
 
 	// First sign-in for this subject. Adopt a local account that already owns
 	// this verified email, so an existing admin who switches to SSO keeps their
-	// data instead of getting a second, empty account. An unverified email is
-	// not proof of ownership and is never adopted on.
+	// data instead of getting a second, empty account. They keep their second
+	// factor too, and this sign-in will ask for it. An unverified email is not
+	// proof of ownership and is never adopted on.
 	if id.EmailVerified && id.Email != "" {
 		if existing, err := store.GetUserByEmail(id.Email); err == nil {
 			if existing.AuthSource == model.AuthSourceLocal {
