@@ -600,7 +600,8 @@ type AuditLogItem struct {
 	Truncated  bool              `json:"truncated,omitempty"`
 	DurationMS *int64            `json:"duration_ms,omitempty"`
 	Confirmed  bool              `json:"confirmed"`
-	Source     string            `json:"source"` // webui, terminal, api, cli
+	Source     string            `json:"source"`    // webui, terminal, api, cli
+	SourceIP   string            `json:"source_ip"` // empty if not known
 	Metadata   map[string]string `json:"metadata,omitempty"`
 	CreatedAt  time.Time         `json:"created_at"`
 }

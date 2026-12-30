@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -107,9 +108,16 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 		clearOIDCCookie(c, oidcStateCookie)
 		clearOIDCCookie(c, oidcNonceCookie)
 
+		// reason is for the audit log, which gets none of what the provider or
+		// the browser sent.
+		fail := func(code, reason string, user *model.User, username string) {
+			auditSignIn(c, signIn{method: model.MethodOIDC, result: model.ResultFailure, reason: reason, user: user, username: username})
+			redirectToLoginError(c, code)
+		}
+
 		if errParam := c.Query("error"); errParam != "" {
 			log.Printf("[oidc] provider returned error: %s", errParam)
-			redirectToLoginError(c, "sso_denied")
+			fail("sso_denied", "provider_denied", nil, "")
 			return
 		}
 
@@ -120,18 +128,18 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 		state, err := c.Cookie(oidcStateCookie)
 		if err != nil || state == "" || state != c.Query("state") {
 			log.Printf("[oidc] state mismatch or missing")
-			redirectToLoginError(c, "sso_state")
+			fail("sso_state", "state_mismatch", nil, "")
 			return
 		}
 		nonce, err := c.Cookie(oidcNonceCookie)
 		if err != nil || nonce == "" {
-			redirectToLoginError(c, "sso_state")
+			fail("sso_state", "state_mismatch", nil, "")
 			return
 		}
 
 		code := c.Query("code")
 		if code == "" {
-			redirectToLoginError(c, "sso_failed")
+			fail("sso_failed", "exchange_failed", nil, "")
 			return
 		}
 
@@ -139,27 +147,28 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 		provider, err := deps.OIDC.Get(c.Request.Context(), s, oidcRedirectURL(deps, c))
 		if err != nil {
 			log.Printf("[oidc] callback unavailable: %v", err)
-			redirectToLoginError(c, "sso_unavailable")
+			fail("sso_unavailable", "provider_unavailable", nil, "")
 			return
 		}
 
 		identity, err := provider.Exchange(c.Request.Context(), code, nonce, s.GroupClaim)
 		if err != nil {
 			log.Printf("[oidc] exchange failed: %v", err)
-			redirectToLoginError(c, "sso_failed")
+			fail("sso_failed", "exchange_failed", nil, "")
 			return
 		}
 
 		user, err := auth.ResolveOIDCUser(identity, s)
 		if err != nil {
 			log.Printf("[oidc] could not resolve subject %s: %v", identity.Subject, err)
+			name := cmp.Or(identity.Username, identity.Email, identity.Subject)
 			switch {
 			case errors.Is(err, auth.ErrOIDCSignupDisabled):
-				redirectToLoginError(c, "sso_no_account")
+				fail("sso_no_account", "no_account", nil, name)
 			case errors.Is(err, auth.ErrOIDCAccountDisabled):
-				redirectToLoginError(c, "sso_disabled")
+				fail("sso_disabled", "account_disabled", user, name)
 			default:
-				redirectToLoginError(c, "sso_failed")
+				fail("sso_failed", "error", nil, name)
 			}
 			return
 		}
@@ -179,9 +188,10 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 		handoff, err := deps.TOTP.BeginSSO(user)
 		if err != nil {
 			log.Printf("[oidc] failed to start second step for %s: %v", user.ID, err)
-			redirectToLoginError(c, "sso_failed")
+			fail("sso_failed", "error", user, "")
 			return
 		}
+		auditSignIn(c, signIn{method: model.MethodOIDC, result: model.ResultFirstFactor, user: user})
 		setOIDCCookie(c, oidcHandoffCookie, handoff)
 		c.Header("Cache-Control", "no-store")
 		c.Redirect(http.StatusFound, "/login?sso=1")
@@ -193,15 +203,20 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 // answer is what a correct password gets from LoginHandler. Works once.
 func OIDCChallenge(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		fail := func(err error) {
+			auditSignIn(c, signIn{method: model.MethodOIDC, result: model.ResultFailure, reason: secondFactorReason(err, nil)})
+			secondFactorError(c, err)
+		}
 		handoff, err := c.Cookie(oidcHandoffCookie)
 		clearOIDCCookie(c, oidcHandoffCookie)
 		if err != nil || handoff == "" {
-			secondFactorError(c, auth.ErrChallengeInvalid)
+			fail(auth.ErrChallengeInvalid)
 			return
 		}
+		// Success is not recorded: OIDCCallback has just done that.
 		ch, err := deps.TOTP.RedeemSSO(handoff)
 		if err != nil {
-			secondFactorError(c, err)
+			fail(err)
 			return
 		}
 		respondChallenge(c, ch)

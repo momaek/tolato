@@ -521,8 +521,11 @@ export interface AuditLogItem {
   truncated?: boolean
   duration_ms?: number
   confirmed: boolean
-  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli' | 'server-cli'
-  metadata?: Record<string, string> // tags the API caller attached to the call
+  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli' | 'server-cli' | 'agent'
+  source_ip: string // empty if not known
+  // Tags the API caller attached to the call. On a row without a node_id it is
+  // the server's own description of an account event: event, method, result, ...
+  metadata?: Record<string, string>
   created_at: string
 }
 

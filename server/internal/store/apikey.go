@@ -2,22 +2,40 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/momaek/tolato/server/internal/model"
+	"gorm.io/gorm"
 )
 
 // ErrAPIKeyExpiry means a key was about to be stored without a usable expiry.
 var ErrAPIKeyExpiry = errors.New("an API key must expire within the allowed range")
 
 // CreateAPIKey creates a new API key record. Every way of issuing a key ends
-// here, so this is where a key that never expires is ruled out.
-func CreateAPIKey(key *model.APIKey) error {
+// here, so this is where a key that never expires is ruled out. audit says who
+// asked and from where; the entry commits with the key or not at all.
+func CreateAPIKey(key *model.APIKey, audit *model.AuditLog) error {
 	now := time.Now()
 	if key.ExpiresAt == nil || key.Expired(now) || key.ExpiresAt.After(now.Add(model.MaxAPIKeyDays*24*time.Hour)) {
 		return ErrAPIKeyExpiry
 	}
-	return DB.Create(key).Error
+	name, expires := model.AuditText(key.Name), model.AuditTime(*key.ExpiresAt)
+	audit.Command = fmt.Sprintf("[API key created] %s %q, %s, expires %s", key.KeyPrefix, name, key.Permission, expires)
+	audit.Metadata = map[string]string{
+		model.AuditEvent: model.EventAPIKeyCreated,
+		"key_id":         key.ID,
+		"key_prefix":     key.KeyPrefix,
+		"key_name":       name,
+		"permission":     key.Permission,
+		"expires_at":     expires,
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(key).Error; err != nil {
+			return err
+		}
+		return createAuditLog(tx, audit)
+	})
 }
 
 // GetAPIKeyByHash finds an API key by its hash.

@@ -116,7 +116,7 @@ docker compose pull server && docker compose up -d
 
 Schema migrations run automatically on startup.
 
-**Behind a reverse proxy** (Caddy / Nginx / Traefik): terminate TLS upstream, forward `/` to the server container on port 8080, and make sure WebSocket upgrades are preserved. Set `server.public_address` to the proxied URL so the agent install command and WebSocket URL are generated correctly.
+**Behind a reverse proxy** (Caddy / Nginx / Traefik): terminate TLS upstream, forward `/` to the server container on port 8080, and make sure WebSocket upgrades are preserved. Set `server.public_address` to the proxied URL so the agent install command and WebSocket URL are generated correctly. The proxy must also set `X-Forwarded-For` itself (Caddy does; for Nginx, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`): the sign-in rate limits and the source IP in the audit log are based on it, and it is only believed from loopback and private addresses.
 
 **Postgres credentials.** The defaults in compose and `config.example.yaml` match (`tolato/tolato/tolato`). If you change `POSTGRES_PASSWORD` in the compose file, update `database.dsn` in `config.yaml` to match — the YAML config does not interpolate env vars.
 

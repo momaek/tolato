@@ -98,6 +98,7 @@ func ExternalFileOp(deps *Deps) gin.HandlerFunc {
 				Actor:    middleware.CurrentUsername(c),
 				Command:  command,
 				Source:   externalSource(c),
+				SourceIP: middleware.SourceIP(c),
 				APIKeyID: &apiKeyID,
 			}
 			if errMsg != "" {

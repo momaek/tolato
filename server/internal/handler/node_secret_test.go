@@ -356,6 +356,9 @@ func (s *secretServer) auditTrail() string {
 		if r.Metadata["rotation_id"] == "" {
 			s.t.Errorf("audit row %q names no rotation", r.Command)
 		}
+		if r.SourceIP != "127.0.0.1" {
+			s.t.Errorf("audit row %q came from %q", r.Command, r.SourceIP)
+		}
 		out = append(out, strings.TrimPrefix(r.Command, "rotate-secret: ")+"/"+r.Actor)
 	}
 	return strings.Join(out, " ")
@@ -398,7 +401,7 @@ func TestAgentHandshakeCredentials(t *testing.T) {
 	}
 
 	// First registration, both ways.
-	rt, err := store.CreateRegistrationToken(nil, nil, time.Hour)
+	rt, err := store.CreateRegistrationToken(nil, nil, time.Hour, &model.AuditLog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,6 +422,14 @@ func TestAgentHandshakeCredentials(t *testing.T) {
 			t.Fatalf("registration ack incomplete (legacy=%v)", legacy)
 		}
 		s.sawSecret(a.ack.Secret)
+		var row model.AuditLog
+		if err := store.DB.Take(&row, "metadata @> ?::jsonb", `{"event":"node_secret_created","node_id":"`+a.ack.NodeID+`"}`).Error; err != nil {
+			t.Fatalf("registration not audited (legacy=%v): %v", legacy, err)
+		}
+		if row.NodeID != "" || row.Source != "agent" || row.SourceIP != "127.0.0.1" ||
+			row.Metadata["token_fingerprint"] != model.Fingerprint(rt.ID) || row.Metadata["node_name"] != "new" {
+			t.Errorf("registration audit (legacy=%v): %+v", legacy, row)
+		}
 	}
 	if _, status := s.dial("", bearer("", "not-a-token")); status != 401 {
 		t.Errorf("unknown token: HTTP %d", status)

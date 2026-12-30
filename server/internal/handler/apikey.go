@@ -61,8 +61,9 @@ func validAPIKeyDays(c *gin.Context, days *int) (int, bool) {
 }
 
 // issueAPIKey creates a key that expires the given number of days from now. The
-// returned string is the only copy of the key itself.
-func issueAPIKey(ownerID, name, permission string, days int) (*model.APIKey, string, error) {
+// returned string is the only copy of the key itself. audit is as for
+// store.CreateAPIKey.
+func issueAPIKey(ownerID, name, permission string, days int, audit *model.AuditLog) (*model.APIKey, string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, "", err
@@ -79,7 +80,7 @@ func issueAPIKey(ownerID, name, permission string, days int) (*model.APIKey, str
 		Status:      "active",
 		ExpiresAt:   &expiresAt,
 	}
-	if err := store.CreateAPIKey(key); err != nil {
+	if err := store.CreateAPIKey(key, audit); err != nil {
 		return nil, "", err
 	}
 	return key, keyStr, nil
@@ -104,7 +105,7 @@ func CreateAPIKey(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		apiKey, keyStr, err := issueAPIKey(middleware.CurrentUserID(c), req.Name, req.Permission, days)
+		apiKey, keyStr, err := issueAPIKey(middleware.CurrentUserID(c), req.Name, req.Permission, days, auditBy(c, "webui"))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{Error: "db_error", Message: "Failed to create API key"})
 			return

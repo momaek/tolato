@@ -60,7 +60,7 @@ func CreateNode(deps *Deps) gin.HandlerFunc {
 			}
 		}
 
-		token, err := store.CreateRegistrationToken(req.Alias, req.NodeGroupID, deps.Config.Security.AgentTokenExpiry)
+		token, err := store.CreateRegistrationToken(req.Alias, req.NodeGroupID, deps.Config.Security.AgentTokenExpiry, auditBy(c, "webui"))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{
 				Error:   "internal_error",

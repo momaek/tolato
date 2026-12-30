@@ -535,7 +535,7 @@ func TestTOTP_AdminReset(t *testing.T) {
 	secret, bob, _ := s.enrolled("bob")
 	tomorrow := time.Now().Add(24 * time.Hour)
 	if err := store.CreateAPIKey(&model.APIKey{ID: "k", Name: "k", OwnerUserID: "u-bob", KeyHash: middleware.HashAPIKey("tlat_k"),
-		Permission: model.APIKeyReadonly, Status: "active", ExpiresAt: &tomorrow}); err != nil {
+		Permission: model.APIKeyReadonly, Status: "active", ExpiresAt: &tomorrow}, &model.AuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	sockets := map[string]*websocket.Conn{}
@@ -579,8 +579,8 @@ func TestTOTP_AdminReset(t *testing.T) {
 	}
 
 	var audits []model.AuditLog
-	store.DB.Find(&audits)
-	if len(audits) != 1 || audits[0].Actor != "root" || audits[0].UserID != "u-root" || audits[0].Command != "[two-factor reset] user bob" {
+	store.DB.Find(&audits, "command LIKE '[two-factor%'")
+	if len(audits) != 1 || audits[0].SourceIP == "" || audits[0].Actor != "root" || audits[0].UserID != "u-root" || audits[0].Command != "[two-factor reset] user bob" {
 		t.Errorf("audit log: %+v", audits)
 	}
 	if b, _ := json.Marshal(audits); strings.Contains(string(b), secret) {
