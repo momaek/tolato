@@ -229,6 +229,8 @@ func UpdateUser(deps *Deps) gin.HandlerFunc {
 				return
 			}
 			updates["password_hash"] = hash
+			// Whoever holds a session got it with the old password.
+			updates["session_epoch"] = gorm.Expr("session_epoch + 1")
 		}
 
 		if len(updates) == 0 {
@@ -246,6 +248,8 @@ func UpdateUser(deps *Deps) gin.HandlerFunc {
 			})
 			return
 		}
+		// Disabling an account or resetting its password ends its sessions.
+		deps.Sockets.Sweep()
 
 		updated, err := store.GetUserByID(id)
 		if err != nil {
@@ -298,6 +302,7 @@ func DeleteUser(deps *Deps) gin.HandlerFunc {
 			})
 			return
 		}
+		deps.Sockets.Sweep()
 
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}

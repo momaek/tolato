@@ -176,6 +176,21 @@ func ResetTOTP(userID string, audit *model.AuditLog) error {
 	})
 }
 
+// ConvertToOIDC hands a local account over to single sign-on. The local password
+// stops being a way in, and the authenticator that went with it goes too.
+func ConvertToOIDC(userID, subject string) error {
+	return WithUserLocked(userID, func(tx *gorm.DB, u *model.User) error {
+		if err := tx.Model(u).Updates(map[string]any{
+			"auth_source":   model.AuthSourceOIDC,
+			"oidc_subject":  &subject,
+			"password_hash": "",
+		}).Error; err != nil {
+			return err
+		}
+		return deleteTOTP(tx, u.ID)
+	})
+}
+
 // deleteTOTP removes everything the user's second factor consists of.
 func deleteTOTP(tx *gorm.DB, userID string) error {
 	for _, m := range []any{&model.UserTOTP{}, &model.TOTPRecoveryCode{}, &model.LoginChallenge{}} {

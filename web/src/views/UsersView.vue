@@ -310,7 +310,7 @@ function formatDate(value?: string) {
               </Button>
               <!-- One's own is changed under Settings, which asks for proof. -->
               <Button
-                v-if="user.totp_enabled"
+                v-if="user.auth_source === 'local' && user.totp_enabled"
                 size="icon-sm"
                 variant="ghost"
                 :disabled="isSelf(user)"

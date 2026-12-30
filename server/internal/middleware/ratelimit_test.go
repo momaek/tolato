@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -42,4 +44,52 @@ func TestRateLimit(t *testing.T) {
 	want("/a", "[2001:db8:0:1::1]:1", 204)
 	time.Sleep(window)
 	want("/a", "192.0.2.1:4", 204)
+}
+
+func TestLimiterMemoryIsBounded(t *testing.T) {
+	l := &limiter{max: 2, window: time.Minute}
+	now := time.Unix(1_800_000_000, 0)
+	allow := func(client string, want bool) {
+		t.Helper()
+		if ok, retry := l.allow(client, now); ok != want || (!ok && (retry <= 0 || retry > time.Minute)) {
+			t.Fatalf("%s: allowed=%v retry=%s, want allowed=%v", client, ok, retry, want)
+		}
+	}
+	allow("early", true)
+	for i := range maxTrackedClients - 1 {
+		allow(strconv.Itoa(i), true)
+	}
+	for i := range 1000 {
+		allow("late-"+strconv.Itoa(i), false)
+	}
+	if len(l.counts) != maxTrackedClients {
+		t.Errorf("tracking %d clients, want %d", len(l.counts), maxTrackedClients)
+	}
+	allow("early", true) // those already counted keep their allowance
+	allow("early", false)
+
+	full := reflect.ValueOf(l.counts).Pointer()
+	now = now.Add(time.Minute)
+	allow("late-0", true)
+	if len(l.counts) != 1 || reflect.ValueOf(l.counts).Pointer() == full {
+		t.Errorf("the full table outlived its window: %d entries, same map: %v",
+			len(l.counts), reflect.ValueOf(l.counts).Pointer() == full)
+	}
+}
+
+func TestClientNetwork(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.1":          "192.0.2.1",
+		"::ffff:192.0.2.1":   "192.0.2.1",
+		"::ffff:c000:201":    "192.0.2.1",
+		"2001:db8:0:1::5":    "2001:db8:0:1::/64",
+		"2001:db8:0:1:9::":   "2001:db8:0:1::/64",
+		"fe80::1%eth0":       "fe80::/64",
+		"":                   "",
+		"not an address at ": "not an address at ",
+	} {
+		if got := clientNetwork(in); got != want {
+			t.Errorf("clientNetwork(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

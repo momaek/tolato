@@ -65,6 +65,8 @@ async function reauthenticate() {
   try {
     if (action.value === 'rebind') challenge.value = await rebindTOTP(req)
     else codes.value = await regenerateRecoveryCodes(req)
+    password.value = ''
+    code.value = ''
   } catch (err) {
     error.value = secondFactorError(err, req.code)
     code.value = ''

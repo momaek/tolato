@@ -521,7 +521,7 @@ export interface AuditLogItem {
   truncated?: boolean
   duration_ms?: number
   confirmed: boolean
-  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli'
+  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli' | 'server-cli'
   metadata?: Record<string, string> // tags the API caller attached to the call
   created_at: string
 }

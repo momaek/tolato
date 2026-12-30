@@ -30,5 +30,6 @@ export function secondFactorError(err: unknown, code = ''): string {
 }
 
 export function isAuthenticatorCode(code: string): boolean {
-  return /^\d{6}$/.test(code.replace(/\s/g, ''))
+  // Same separators as the server drops, so "123-456" and "123 456" both do.
+  return /^\d{6}$/.test(code.replace(/[\s-]/g, ''))
 }

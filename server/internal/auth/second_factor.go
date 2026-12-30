@@ -107,7 +107,7 @@ func (s *SecondFactor) newChallenge(u *model.User, purpose string) (*Challenge, 
 		if _, err := rand.Read(secret); err != nil {
 			return nil, err
 		}
-		sealed, err := s.Box.Seal(secret, u.ID)
+		sealed, err := s.Box.Seal(secret, pendingContext(u.ID))
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (s *SecondFactor) Enroll(token, code string) (*model.User, []string, error)
 		if (existing != nil) != (ch.Purpose == model.ChallengeRebind) {
 			return ErrChallengeInvalid
 		}
-		secret, _, err := s.Box.Open(ch.SecretEnc, u.ID)
+		secret, _, err := s.Box.Open(ch.SecretEnc, pendingContext(u.ID))
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (s *SecondFactor) Enroll(token, code string) (*model.User, []string, error)
 		if !ok {
 			return ErrInvalidCode
 		}
-		sealed, err := s.Box.Seal(secret, u.ID)
+		sealed, err := s.Box.Seal(secret, activeContext(u.ID))
 		if err != nil {
 			return err
 		}
@@ -327,7 +327,7 @@ func (s *SecondFactor) check(tx *gorm.DB, u *model.User, code string) error {
 	if wait := time.Unix(t.LockedUntil, 0).Sub(now); wait > 0 {
 		return &LockedError{RetryAfter: wait}
 	}
-	secret, stale, err := s.Box.Open(t.SecretEnc, u.ID)
+	secret, stale, err := s.Box.Open(t.SecretEnc, activeContext(u.ID))
 	if err != nil {
 		return fmt.Errorf("authenticator of user %s: %w", u.ID, err)
 	}
@@ -335,7 +335,7 @@ func (s *SecondFactor) check(tx *gorm.DB, u *model.User, code string) error {
 	if ok {
 		sealed := t.SecretEnc
 		if stale {
-			if sealed, err = s.Box.Seal(secret, u.ID); err != nil {
+			if sealed, err = s.Box.Seal(secret, activeContext(u.ID)); err != nil {
 				return err
 			}
 		}
@@ -370,6 +370,11 @@ func totpLock(n int) time.Duration {
 	}
 	return min(d, maxTOTPLock)
 }
+
+// SecretBox contexts. A secret still waiting to be confirmed doesn't open as an
+// active one, nor the other way round.
+func pendingContext(userID string) string { return "challenge:" + userID }
+func activeContext(userID string) string  { return "totp:" + userID }
 
 func hashChallengeToken(token string) string {
 	sum := sha256.Sum256([]byte(token))

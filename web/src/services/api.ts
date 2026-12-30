@@ -75,7 +75,8 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const token = localStorage.getItem('token')
-    const sent = error.config?.headers?.Authorization
+    const headers = error.config?.headers
+    const sent = headers?.get?.('Authorization') ?? headers?.Authorization
     if (error.response?.status === 401 && token && sent === `Bearer ${token}`) {
       localStorage.removeItem('token')
       localStorage.removeItem('user')

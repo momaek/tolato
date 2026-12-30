@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { getCurrentUser } from '@/services/api'
+import { wsService } from '@/services/ws'
 import type { LoginResponse, UserItem } from '@/types/api'
 
 const USER_KEY = 'user'
@@ -40,6 +41,8 @@ export const useAppStore = defineStore('app', () => {
     token.value = res.token
     localStorage.setItem('token', res.token)
     setUser(res.user)
+    // After a change of authenticator the open chat socket holds a dead token.
+    wsService.renew(res.token)
   }
 
   // Adopts a token minted by the single sign-on callback, then fetches the

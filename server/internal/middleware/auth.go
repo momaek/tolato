@@ -23,6 +23,8 @@ const (
 	CtxEpoch    = "session_epoch"
 )
 
+const tokenIssuer = "tolato"
+
 // How the holder of a session token signed in.
 const (
 	AuthMethodTOTP = "pwd+totp" // password and a second factor
@@ -67,7 +69,7 @@ func GenerateToken(u *model.User, method string) (string, time.Time, error) {
 			Subject:   u.ID,
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			Issuer:    "tolato",
+			Issuer:    tokenIssuer,
 		},
 	}
 
@@ -169,11 +171,8 @@ func parseBearerClaims(c *gin.Context) (*Claims, bool) {
 		return nil, false
 	}
 
-	claims := &Claims{}
-	token, err := jwt.ParseWithClaims(parts[1], claims, func(token *jwt.Token) (any, error) {
-		return []byte(JWTSecret), nil
-	})
-	if err != nil || !token.Valid {
+	claims, err := ParseTokenString(parts[1])
+	if err != nil {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, model.ErrorResponse{
 			Error:   "unauthorized",
 			Message: "invalid or expired token",
@@ -183,14 +182,13 @@ func parseBearerClaims(c *gin.Context) (*Claims, bool) {
 	return claims, true
 }
 
-// ParseTokenString verifies a raw token and returns its claims. Used by the
-// WebSocket handlers, which carry the token in a query parameter because
-// browsers can't set headers on a WebSocket handshake.
+// ParseTokenString verifies a raw session token and returns its claims. Only
+// what GenerateToken produces passes: HS256, and issued by us.
 func ParseTokenString(tokenString string) (*Claims, error) {
 	claims := &Claims{}
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
 		return []byte(JWTSecret), nil
-	})
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(tokenIssuer))
 	if err != nil {
 		return nil, err
 	}

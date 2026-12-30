@@ -121,7 +121,10 @@ func SetupRouter(deps *Deps) *gin.Engine {
 
 	// Auth (no JWT required). The SSO endpoints are necessarily public: they
 	// are what a not-yet-signed-in browser walks through.
-	api.POST("/auth/login", LoginHandler(deps))
+	//
+	// Each login attempt costs a bcrypt comparison, and each correct one can push
+	// out the user's oldest open challenge, so attempts are limited per address.
+	api.POST("/auth/login", middleware.RateLimit(20, time.Minute), LoginHandler(deps))
 	// The second step of a password login. Public because there is no session
 	// yet; what authorizes the caller is the challenge token that a correct
 	// password earned. The limiter is on top of the per-challenge and per-user

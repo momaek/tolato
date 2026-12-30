@@ -12,6 +12,7 @@ import TotpEnroll from '@/components/auth/TotpEnroll.vue'
 import TotpVerify from '@/components/auth/TotpVerify.vue'
 import { getOIDCStatus, login } from '@/services/api'
 import { useAppStore } from '@/stores/app'
+import { errorCode, secondFactorError } from '@/lib/secondFactor'
 import type { LoginChallenge, LoginResponse } from '@/types/api'
 
 const { t } = useI18n()
@@ -161,7 +162,9 @@ async function handleLogin() {
     })
     password.value = ''
   } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'response' in err) {
+    if (errorCode(err) === 'rate_limited') {
+      error.value = secondFactorError(err)
+    } else if (err && typeof err === 'object' && 'response' in err) {
       const axiosErr = err as { response?: { data?: { message?: string } } }
       error.value = axiosErr.response?.data?.message || t('login.errorFailed')
     } else {
