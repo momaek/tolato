@@ -57,6 +57,7 @@ import {
   getUserGroups,
 } from '@/services/api'
 import { useAppStore } from '@/stores/app'
+import TwoFactorSettings from '@/components/auth/TwoFactorSettings.vue'
 import { useOnboardingStore } from '@/stores/onboarding'
 import type { GroupItem } from '@/types/api'
 import type {
@@ -1664,6 +1665,10 @@ function closeCreateDialog() {
               {{ $t('settings.account.changePassword') }}
             </Button>
           </div>
+
+          <Separator />
+
+          <TwoFactorSettings />
         </template>
 
         <Separator />

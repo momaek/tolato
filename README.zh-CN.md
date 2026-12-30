@@ -90,7 +90,7 @@ curl -fsSL https://raw.githubusercontent.com/momaek/tolato/main/scripts/install-
 cp config.example.yaml config.yaml
 
 # 2. 编辑 config.yaml —— 所有 `CHANGE ME` 标记都要改：
-#      security.encrypt_key   （32 字节，用于加密数据库里存的敏感字段）
+#      security.encrypt_key   （32 字节，用于加密数据库里的两步验证密钥）
 #      security.jwt_secret    （用于签发会话 token）
 #      auth.username / auth.password  （Web UI 登录账号密码）
 #    另外设置：
@@ -101,7 +101,7 @@ cp config.example.yaml config.yaml
 docker compose up -d
 ```
 
-打开 `http://localhost:8080`，用 `auth` 里配置的账号登录。首页会一步步带你接入节点、把 Tolato 装进 AI 助手。
+打开 `http://localhost:8080`，用 `auth` 里配置的账号登录。首次登录需要绑定身份验证器（见[两步验证](#两步验证)）。首页会一步步带你接入节点、把 Tolato 装进 AI 助手。
 
 **锁版本。** compose 文件里用 `${TOLATO_VERSION:-latest}`，生产环境建议固定到具体 tag：
 
@@ -130,6 +130,24 @@ docker compose pull server && docker compose up -d
 **轮换节点密钥。** 如果某个 agent 的凭据可能已经泄露（旧版 agent 会把它写进自己的日志），先更新 agent，再由管理员在节点详情页点 *轮换密钥*。旧密钥要等 agent 用新密钥重新连上之后才失效，所以轮换失败或中断都不会让节点失联。新密钥会发给当前以该节点身份连接的一方；如果泄露的密钥可能正被别人使用，请删除节点并重新注册这台机器。
 
 机器还没创建时，可以用 `tolato nodes add --user-data --alias web-03` 生成同样内容的 cloud-init 脚本，填到实例的 user-data 里（AWS 和大多数云都支持），首次开机就会自动接入。需要管理员名下的读写 key；token 默认 24 小时有效，可用 `--expires` 调整。
+
+### 两步验证
+
+用密码登录必须再过一步：输入身份验证器 App（任意 TOTP 应用）里的 6 位验证码，或 10 个一次性恢复码中的一个。还没绑定的用户在下次密码登录时绑定，不能跳过。单点登录、API 密钥和节点 agent 不受影响；使用 SSO 时，第二重验证由身份提供方负责。`tolato auth login` 用法不变，它在浏览器里走的就是这个登录流程。
+
+- **换手机，或恢复码快用完：** 设置 → 账号 → *更换身份验证器* / *重新生成恢复码*。两者都要输入密码和一个当前验证码，用恢复码也可以。
+- **两样都丢了：** 由其他管理员在 **用户** 页面重置。该用户会在所有设备上退出，下次登录时重新绑定。API 密钥仍然有效，可能泄露的话请单独吊销。
+- **唯一的管理员两样都丢了：** 在服务器上重置，不用重启：
+
+  ```sh
+  docker compose exec server tolato-server reset-totp -config /app/config.yaml -username admin
+  ```
+
+重置之后、重新绑定之前，仅凭密码就能绑定新的身份验证器，所以请马上登录。
+
+验证码依赖时间，服务器时钟要保持同步（NTP）。
+
+**从没有两步验证的版本升级：** 所有人会退出登录一次。首次登录之前，先确认 `security.encrypt_key` 已经换成你自己的值。之后再改会导致已绑定的身份验证器无法读取，除非把旧值写进 `security.previous_encrypt_keys`；这样每个用户下次用验证码登录时，密钥会自动改用新值加密。
 
 ## 本地开发
 
@@ -185,7 +203,7 @@ Agent 会把身份信息保存到 `~/.tolato/`，后续重启靠它重连，不�
 |------------|------------------------------------------|---------------------------------------------------|
 | `server`   | `host`、`port`、`allowed_origins`        | 监听地址 + CORS / WS 来源白名单                    |
 | `database` | `driver`、`dsn`                          | Postgres 连接串                                   |
-| `security` | `encrypt_key`、`jwt_secret`、`agent_token_expiry` | 敏感密钥 —— **必须**替换默认值              |
+| `security` | `encrypt_key`、`previous_encrypt_keys`、`jwt_secret`、`agent_token_expiry` | 敏感密钥 —— **必须**替换默认值              |
 | `defaults` | `heartbeat_interval`、`command_timeout`、`max_rounds`、`context_rounds`、`output_truncate_lines` | 聊天循环 + agent 调参 |
 | `auth`     | `username`、`password`                   | 初始管理员账号（默认 `admin/admin`）              |
 

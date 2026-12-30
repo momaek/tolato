@@ -99,6 +99,8 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
+		defer deps.Sockets.Track(user, conn)()
+
 		conn.SetReadLimit(wsClientReadLimit)
 
 		// Switch to heartbeat-driven read deadline. The pong handler bumps it

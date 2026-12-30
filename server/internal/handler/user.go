@@ -26,9 +26,18 @@ func ListUsers(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
+		enrolled, err := store.TOTPUserIDs()
+		if err != nil {
+			internalError(c, "failed to list users")
+			return
+		}
+
 		items := make([]model.UserItem, 0, len(users))
 		for i := range users {
-			items = append(items, toUserItem(&users[i]))
+			item := toUserItem(&users[i])
+			on := enrolled[item.ID]
+			item.TOTPEnabled = &on
+			items = append(items, item)
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items})
 	}

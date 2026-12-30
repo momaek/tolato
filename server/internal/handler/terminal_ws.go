@@ -66,6 +66,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			writeTermError(conn, "invalid or expired token")
 			return
 		}
+		defer deps.Sockets.Track(user, conn)()
 		username := user.Username
 		conn.SetReadLimit(wsClientReadLimit)
 		_ = conn.SetReadDeadline(time.Time{})

@@ -262,7 +262,7 @@ function formatTime(iso: string) {
               <TableCell class="whitespace-nowrap text-sm">
                 {{ formatTime(log.created_at) }}
               </TableCell>
-              <TableCell>{{ log.node_name }}</TableCell>
+              <TableCell>{{ log.node_name || '—' }}</TableCell>
               <TableCell class="whitespace-nowrap text-sm">
                 <span v-if="log.actor">{{ log.actor }}</span>
                 <span v-else style="color: var(--muted-foreground)">—</span>

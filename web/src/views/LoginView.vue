@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Zap, Loader2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
-import { getOIDCStatus } from '@/services/api'
+import FormError from '@/components/auth/FormError.vue'
+import RecoveryCodes from '@/components/auth/RecoveryCodes.vue'
+import TotpEnroll from '@/components/auth/TotpEnroll.vue'
+import TotpVerify from '@/components/auth/TotpVerify.vue'
+import { getOIDCStatus, login } from '@/services/api'
 import { useAppStore } from '@/stores/app'
+import type { LoginChallenge, LoginResponse } from '@/types/api'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -110,6 +115,36 @@ onMounted(async () => {
   }
 })
 
+// --- Password sign-in ---
+//
+// The password earns a challenge; a code (or enrolling an authenticator) turns
+// that into a session. Until the last step nothing is stored, so a reload just
+// starts over.
+
+const challenge = ref<LoginChallenge | null>(null)
+/** The finished session, held back while its recovery codes are on screen. */
+const session = ref<LoginResponse | null>(null)
+
+const stepTitle = computed(() => {
+  if (session.value) return t('login.totp.recoveryTitle')
+  return challenge.value?.enrollment ? t('login.totp.enrollTitle') : t('login.totp.verifyTitle')
+})
+
+function finishLogin(res: LoginResponse) {
+  appStore.adoptSession(res)
+  router.push(safeRedirect(route.query.redirect) ?? '/')
+}
+
+function handleEnrolled(res: LoginResponse) {
+  session.value = res
+}
+
+function backToPassword(message = '') {
+  challenge.value = null
+  password.value = ''
+  error.value = message
+}
+
 async function handleLogin() {
   if (!username.value || !password.value) {
     error.value = t('login.errorRequired')
@@ -120,11 +155,11 @@ async function handleLogin() {
   error.value = ''
 
   try {
-    await appStore.login({
+    challenge.value = await login({
       username: username.value,
       password: password.value,
     })
-    router.push(safeRedirect(route.query.redirect) ?? '/')
+    password.value = ''
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'response' in err) {
       const axiosErr = err as { response?: { data?: { message?: string } } }
@@ -140,7 +175,7 @@ async function handleLogin() {
 
 <template>
   <div
-    class="relative flex h-screen w-full items-center justify-center overflow-hidden"
+    class="relative flex min-h-screen w-full items-center justify-center overflow-hidden py-8"
     style="background-color: var(--background)"
   >
     <!-- Dot grid texture, faded toward edges -->
@@ -193,8 +228,46 @@ async function handleLogin() {
         </div>
       </div>
 
+      <!-- Second step -->
+      <div
+        v-if="challenge"
+        class="space-y-4 rounded-2xl border p-6"
+        style="
+          background-color: color-mix(in oklab, var(--card) 92%, transparent);
+          border-color: var(--border);
+          backdrop-filter: blur(8px);
+          box-shadow: 0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent) inset, 0 20px 40px -24px rgba(0,0,0,0.5);
+        "
+      >
+        <h2 class="text-base font-semibold">{{ stepTitle }}</h2>
+        <RecoveryCodes
+          v-if="session"
+          :codes="session.recovery_codes ?? []"
+          @done="finishLogin(session)"
+        />
+        <template v-else>
+          <TotpEnroll
+            v-if="challenge.enrollment"
+            :challenge-token="challenge.challenge_token"
+            :enrollment="challenge.enrollment"
+            @enrolled="handleEnrolled"
+            @expired="backToPassword"
+          />
+          <TotpVerify
+            v-else
+            :challenge-token="challenge.challenge_token"
+            @verified="finishLogin"
+            @expired="backToPassword"
+          />
+          <Button type="button" variant="ghost" size="sm" class="w-full" @click="backToPassword()">
+            {{ $t('login.totp.back') }}
+          </Button>
+        </template>
+      </div>
+
       <!-- Form -->
       <form
+        v-else
         class="space-y-4 rounded-2xl border p-6"
         style="
           background-color: color-mix(in oklab, var(--card) 92%, transparent);
@@ -235,17 +308,7 @@ async function handleLogin() {
           />
         </div>
 
-        <div
-          v-if="error"
-          class="rounded-lg border px-3 py-2 text-sm"
-          style="
-            background-color: var(--color-error);
-            color: var(--color-error-foreground);
-            border-color: color-mix(in oklab, var(--color-error-foreground) 25%, transparent);
-          "
-        >
-          {{ error }}
-        </div>
+        <FormError v-if="error">{{ error }}</FormError>
 
         <Button type="submit" class="w-full" :disabled="loading">
           <span class="inline-flex items-center gap-2">

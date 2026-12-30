@@ -3,7 +3,6 @@ package handler
 import (
 	"log"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/momaek/tolato/server/internal/auth"
@@ -12,7 +11,8 @@ import (
 	"github.com/momaek/tolato/server/internal/store"
 )
 
-// LoginHandler handles POST /api/auth/login.
+// LoginHandler handles POST /api/auth/login. A correct password never yields a
+// session, only a challenge for the second step; see totp.go.
 func LoginHandler(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req model.LoginRequest
@@ -42,33 +42,14 @@ func LoginHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		issueSession(c, user)
+		ch, err := deps.TOTP.Begin(user)
+		if err != nil {
+			log.Printf("[auth] failed to start second step for %s: %v", user.ID, err)
+			internalError(c, "failed to start sign-in")
+			return
+		}
+		respondChallenge(c, ch)
 	}
-}
-
-// issueSession mints a JWT for the user, stamps last_login_at, and writes the
-// login response. Shared by the password and (later) OIDC login paths.
-func issueSession(c *gin.Context, user *model.User) {
-	token, expiresAt, err := middleware.GenerateToken(user)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, model.ErrorResponse{
-			Error:   "internal_error",
-			Message: "failed to generate token",
-		})
-		return
-	}
-
-	now := time.Now()
-	if err := store.UpdateUser(user.ID, map[string]any{"last_login_at": &now}); err != nil {
-		// Cosmetic field — a failure here shouldn't cost the user their login.
-		log.Printf("[auth] failed to record last_login_at for %s: %v", user.Username, err)
-	}
-
-	c.JSON(http.StatusOK, model.LoginResponse{
-		Token:     token,
-		ExpiresAt: expiresAt,
-		User:      toUserItem(user),
-	})
 }
 
 // CurrentUser handles GET /api/auth/me — lets a reloaded frontend recover the
@@ -116,8 +97,9 @@ func ChangeOwnPassword(deps *Deps) gin.HandlerFunc {
 			return
 		}
 		if !auth.CheckPassword(user.PasswordHash, req.CurrentPassword) {
-			c.JSON(http.StatusUnauthorized, model.ErrorResponse{
-				Error:   "unauthorized",
+			// Not a 401, which the web UI takes to mean the session is gone.
+			c.JSON(http.StatusForbidden, model.ErrorResponse{
+				Error:   "wrong_password",
 				Message: "current password is incorrect",
 			})
 			return

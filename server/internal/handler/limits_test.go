@@ -85,7 +85,7 @@ func TestBrowserSocketsLimitFirstFrame(t *testing.T) {
 
 func TestBrowserSocketsAcceptLargerFramesOnceAuthenticated(t *testing.T) {
 	s := newSecretServer(t)
-	token, _, err := middleware.GenerateToken(&model.User{ID: "u-member"})
+	token, _, err := middleware.GenerateToken(&model.User{ID: "u-member"}, middleware.AuthMethodTOTP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestAuditRowByIDRespectsNodeVisibility(t *testing.T) {
 		{"u-member", testNode, 0},
 		{"u-admin", testNode, 1},
 	} {
-		token, _, err := middleware.GenerateToken(&model.User{ID: tc.user})
+		token, _, err := middleware.GenerateToken(&model.User{ID: tc.user}, middleware.AuthMethodTOTP)
 		if err != nil {
 			t.Fatal(err)
 		}

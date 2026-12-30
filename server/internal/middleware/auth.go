@@ -20,6 +20,13 @@ const (
 	CtxUserID   = "user_id"
 	CtxUsername = "username"
 	CtxUserRole = "user_role"
+	CtxEpoch    = "session_epoch"
+)
+
+// How the holder of a session token signed in.
+const (
+	AuthMethodTOTP = "pwd+totp" // password and a second factor
+	AuthMethodOIDC = "oidc"     // the identity provider's responsibility
 )
 
 // Claims defines the JWT claims structure.
@@ -27,16 +34,35 @@ type Claims struct {
 	UserID   string `json:"user_id"`
 	Username string `json:"username"`
 	Role     string `json:"role"`
+	// AuthMethod is one of the AuthMethod constants.
+	AuthMethod string `json:"auth_method"`
+	// Epoch is the user's session_epoch when the token was issued.
+	Epoch int64 `json:"epoch"`
 	jwt.RegisteredClaims
 }
 
-// GenerateToken creates a new JWT token for a user.
-func GenerateToken(u *model.User) (string, time.Time, error) {
+// ValidFor reports whether the token still stands for a session of u. Tokens
+// from before two-factor sign-in name no method and are refused: they may rest
+// on a password alone, and can mint API keys.
+func (c *Claims) ValidFor(u *model.User) bool {
+	switch c.AuthMethod {
+	case AuthMethodTOTP, AuthMethodOIDC:
+		return c.Epoch == u.SessionEpoch
+	default:
+		return false
+	}
+}
+
+// GenerateToken creates a session token for a user who has completely signed
+// in by the given method.
+func GenerateToken(u *model.User, method string) (string, time.Time, error) {
 	expiresAt := time.Now().Add(24 * time.Hour)
 	claims := &Claims{
-		UserID:   u.ID,
-		Username: u.Username,
-		Role:     u.Role,
+		UserID:     u.ID,
+		Username:   u.Username,
+		Role:       u.Role,
+		AuthMethod: method,
+		Epoch:      u.SessionEpoch,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   u.ID,
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
@@ -92,6 +118,15 @@ func JWTAuth() gin.HandlerFunc {
 			return
 		}
 
+		if !claims.ValidFor(user) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, model.ErrorResponse{
+				Error:   "unauthorized",
+				Message: "session has ended, please sign in again",
+			})
+			return
+		}
+
+		c.Set(CtxEpoch, user.SessionEpoch)
 		c.Set(CtxUserID, user.ID)
 		c.Set(CtxUsername, user.Username)
 		c.Set(CtxUserRole, user.Role)

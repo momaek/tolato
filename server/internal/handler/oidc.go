@@ -174,7 +174,7 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 			log.Printf("[oidc] group sync for %s: +%d -%d", user.Username, len(added), len(removed))
 		}
 
-		token, expiresAt, err := middleware.GenerateToken(user)
+		token, expiresAt, err := middleware.GenerateToken(user, middleware.AuthMethodOIDC)
 		if err != nil {
 			redirectToLoginError(c, "sso_failed")
 			return

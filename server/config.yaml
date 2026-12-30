@@ -27,6 +27,8 @@ database:
   dsn: host=localhost user=tolato password=tolato dbname=tolato port=5432 sslmode=disable
 
 security:
+  # 加密数据库里的两步验证（TOTP）密钥。更换时把旧值写进 previous_encrypt_keys，
+  # 否则已绑定的用户只能用恢复码登录。
   encrypt_key: "tolato-default-encrypt-key-32b!"
   jwt_secret: "tolato-jwt-secret-change-me"
   agent_token_expiry: 0s # 0 = never expires

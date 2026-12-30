@@ -83,7 +83,12 @@ func DeleteUserCascade(id string) error {
 		if err := tx.Where("owner_user_id = ?", id).Delete(&model.APIKey{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", id).Delete(&model.User{}).Error
+		if err := tx.Where("id = ?", id).Delete(&model.User{}).Error; err != nil {
+			return err
+		}
+		// After the user row: an enrollment in flight holds its lock, and what
+		// that commits has to go too.
+		return deleteTOTP(tx, id)
 	})
 }
 

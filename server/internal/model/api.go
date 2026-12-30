@@ -34,10 +34,58 @@ type LoginRequest struct {
 	Password string `json:"password" binding:"required"`
 }
 
+// Values of LoginChallengeResponse.Status.
+const (
+	LoginTOTPRequired           = "totp_required"
+	LoginTOTPEnrollmentRequired = "totp_enrollment_required"
+)
+
+// LoginChallengeResponse is all a correct password earns: a short-lived token
+// good for nothing but the second step. Enrollment is set when the account has
+// no authenticator yet (or is moving to a new one).
+type LoginChallengeResponse struct {
+	Status         string          `json:"status"`
+	ChallengeToken string          `json:"challenge_token"`
+	ExpiresAt      time.Time       `json:"expires_at"`
+	Enrollment     *TOTPEnrollment `json:"enrollment,omitempty"`
+}
+
+// TOTPEnrollment is the pending secret, for the user to load into an
+// authenticator app. It takes effect once a code from it has been checked.
+type TOTPEnrollment struct {
+	Secret     string `json:"secret"` // base32
+	OTPAuthURI string `json:"otpauth_uri"`
+}
+
+// POST /api/auth/totp/verify and /api/auth/totp/enroll
+type LoginSecondStepRequest struct {
+	ChallengeToken string `json:"challenge_token" binding:"required"`
+	Code           string `json:"code" binding:"required"` // 6 digits; verify also takes a recovery code
+}
+
+// POST /api/auth/totp/rebind and /api/auth/totp/recovery-codes
+type TOTPReauthRequest struct {
+	Password string `json:"password" binding:"required"`
+	Code     string `json:"code" binding:"required"` // 6 digits or a recovery code
+}
+
+type RecoveryCodesResponse struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+}
+
+// GET /api/auth/totp
+type TOTPStatusResponse struct {
+	Enabled                bool  `json:"enabled"`
+	RecoveryCodesRemaining int64 `json:"recovery_codes_remaining"`
+}
+
+// LoginResponse carries a real session. RecoveryCodes is set only right after
+// an authenticator was enrolled, and is the one time they are shown.
 type LoginResponse struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expires_at"`
-	User      UserItem  `json:"user"`
+	Token         string    `json:"token"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	User          UserItem  `json:"user"`
+	RecoveryCodes []string  `json:"recovery_codes,omitempty"`
 }
 
 // PUT /api/auth/password — self-service change, proves the current password.
@@ -122,6 +170,8 @@ type UserItem struct {
 	AuthSource  string     `json:"auth_source"` // local, oidc
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
+	// TOTPEnabled is only filled in by the admin's user list.
+	TOTPEnabled *bool `json:"totp_enabled,omitempty"`
 }
 
 // POST /api/users
