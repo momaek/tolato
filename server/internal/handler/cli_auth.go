@@ -201,7 +201,9 @@ func CLIExchange(deps *Deps) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		apiKey, keyStr, err := issueAPIKey(owner.ID, pending.label, pending.permission, days)
+		// No session on this request: the actor is whoever approved it.
+		audit := &model.AuditLog{UserID: owner.ID, Actor: owner.Username, Source: "cli", SourceIP: middleware.SourceIP(c)}
+		apiKey, keyStr, err := issueAPIKey(owner.ID, pending.label, pending.permission, days, audit)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{Error: "db_error", Message: "Failed to create API key"})
 			return

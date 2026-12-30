@@ -218,6 +218,10 @@ func TestFileUploadChunkPassesBodyLimit(t *testing.T) {
 	if n := <-got; n != len(data) {
 		t.Errorf("the agent received %d bytes of data, want %d", n, len(data))
 	}
+	var row model.AuditLog
+	if err := store.DB.Take(&row, "command = 'file:write /tmp/x'").Error; err != nil || row.SourceIP != "127.0.0.1" {
+		t.Errorf("audit row: %+v %v", row, err)
+	}
 }
 
 // Asking for one row by id returns it in full, so it must be as closed to a

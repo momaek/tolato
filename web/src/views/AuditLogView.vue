@@ -26,7 +26,7 @@ import { getAuditLogs } from '@/services/api'
 import { useNodesStore } from '@/stores/nodes'
 import type { AuditLogItem, PaginatedResponse } from '@/types/api'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const nodesStore = useNodesStore()
@@ -175,6 +175,21 @@ function nextPage() {
   }
 }
 
+// Rows without a node are account events, which the server describes in the
+// metadata. On any other row the metadata is the API caller's and means nothing
+// here.
+function eventField(log: AuditLogItem, field: 'event' | 'method' | 'result' | 'reason') {
+  const value = log.node_id ? undefined : log.metadata?.[field]
+  if (!value) return ''
+  const key = `auditLog.${field === 'event' ? 'events' : `${field}s`}.${value}`
+  return te(key) ? t(key) : value
+}
+
+// Events with no result of their own are only recorded once they have happened.
+function eventFailed(log: AuditLogItem) {
+  return log.metadata?.result === 'failure'
+}
+
 function formatTime(iso: string) {
   return new Date(iso).toLocaleString()
 }
@@ -241,6 +256,7 @@ function formatTime(iso: string) {
             <TableHead>{{ $t('common.time') }}</TableHead>
             <TableHead>{{ $t('auditLog.node') }}</TableHead>
             <TableHead>{{ $t('auditLog.actor') }}</TableHead>
+            <TableHead>{{ $t('auditLog.sourceIp') }}</TableHead>
             <TableHead>{{ $t('auditLog.command') }}</TableHead>
             <TableHead>{{ $t('common.status') }}</TableHead>
             <TableHead>{{ $t('auditLog.confirmed') }}</TableHead>
@@ -270,7 +286,12 @@ function formatTime(iso: string) {
                   {{ log.source }}
                 </Badge>
               </TableCell>
+              <TableCell class="whitespace-nowrap font-mono text-xs">
+                <span v-if="log.source_ip">{{ log.source_ip }}</span>
+                <span v-else style="color: var(--muted-foreground)">—</span>
+              </TableCell>
               <TableCell class="max-w-md">
+                <div v-if="eventField(log, 'event')" class="text-sm font-medium">{{ eventField(log, 'event') }}</div>
                 <div class="truncate font-mono text-sm">{{ log.command }}</div>
                 <div v-if="log.metadata" class="mt-1 flex flex-wrap gap-1">
                   <button
@@ -288,6 +309,16 @@ function formatTime(iso: string) {
               </TableCell>
               <TableCell>
                 <Badge
+                  v-if="eventField(log, 'event')"
+                  :style="{
+                    backgroundColor: eventFailed(log) ? 'var(--color-error)' : 'var(--color-success)',
+                    color: eventFailed(log) ? 'var(--color-error-foreground)' : 'var(--color-success-foreground)',
+                  }"
+                >
+                  {{ eventField(log, 'result') || $t('auditLog.results.success') }}
+                </Badge>
+                <Badge
+                  v-else
                   :style="{
                     backgroundColor: log.exit_code === 0 ? 'var(--color-success)' : 'var(--color-error)',
                     color: log.exit_code === 0 ? 'var(--color-success-foreground)' : 'var(--color-error-foreground)',
@@ -305,11 +336,24 @@ function formatTime(iso: string) {
                 </Badge>
               </TableCell>
             </TableRow>
-            <!-- Expanded output -->
-            <TableRow v-if="expandedRows.has(log.id) && (log.stdout || log.stderr || log.output_redacted)">
-              <TableCell :colspan="7" class="p-0">
+            <!-- Details and output -->
+            <TableRow v-if="expandedRows.has(log.id)">
+              <TableCell :colspan="8" class="p-0">
                 <div class="mx-6 my-2 rounded-lg p-3 text-xs font-mono" style="background-color: var(--secondary)">
-                  <div v-if="log.stdout" class="whitespace-pre-wrap break-all" style="color: var(--foreground)">
+                  <dl class="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1" style="color: var(--foreground)">
+                    <dt class="font-sans" style="color: var(--muted-foreground)">{{ $t('auditLog.sourceIp') }}</dt>
+                    <dd>{{ log.source_ip || '—' }}</dd>
+                    <template v-if="eventField(log, 'method')">
+                      <dt class="font-sans" style="color: var(--muted-foreground)">{{ $t('auditLog.eventMethod') }}</dt>
+                      <dd class="font-sans">{{ eventField(log, 'method') }}</dd>
+                    </template>
+                    <template v-if="eventField(log, 'reason')">
+                      <dt class="font-sans" style="color: var(--muted-foreground)">{{ $t('auditLog.eventReason') }}</dt>
+                      <dd class="font-sans">{{ eventField(log, 'reason') }}</dd>
+                    </template>
+                  </dl>
+                  <div class="whitespace-pre-wrap break-all" style="color: var(--foreground)">{{ log.command }}</div>
+                  <div v-if="log.stdout" class="mt-2 whitespace-pre-wrap break-all" style="color: var(--foreground)">
                     <div class="mb-1 text-[10px] font-sans font-medium" style="color: var(--muted-foreground)">{{ $t('auditLog.stdout') }}</div>
                     {{ log.stdout }}
                   </div>
@@ -320,7 +364,7 @@ function formatTime(iso: string) {
                   <div v-if="log.truncated" class="mt-2 font-sans" style="color: var(--muted-foreground)">
                     {{ $t('auditLog.truncated') }}
                   </div>
-                  <div v-if="log.output_redacted">
+                  <div v-if="log.output_redacted" class="mt-2">
                     <div class="mb-1 font-sans" style="color: var(--muted-foreground)">{{ $t('auditLog.outputRedacted') }}</div>
                     <div v-if="log.stdout_digest" class="break-all" style="color: var(--foreground)">
                       <span class="font-sans" style="color: var(--muted-foreground)">{{ $t('auditLog.stdout') }}</span>
@@ -343,7 +387,7 @@ function formatTime(iso: string) {
             </TableRow>
           </template>
           <TableRow v-if="logs.length === 0">
-            <TableCell :colspan="7" class="py-8 text-center" style="color: var(--muted-foreground)">
+            <TableCell :colspan="8" class="py-8 text-center" style="color: var(--muted-foreground)">
               {{ loading ? $t('common.loading') : $t('auditLog.noLogs') }}
             </TableCell>
           </TableRow>

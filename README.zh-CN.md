@@ -117,7 +117,7 @@ docker compose pull server && docker compose up -d
 
 数据库 schema 在启动时自动迁移。
 
-**反代场景**（Caddy / Nginx / Traefik）：在上游终结 TLS，把 `/` 转发到 server 容器的 8080 端口，注意保留 WebSocket upgrade 头。`server.public_address` 要填反代后对外暴露的 URL，这样生成的 agent 安装命令和 WebSocket 地址才是对的。
+**反代场景**（Caddy / Nginx / Traefik）：在上游终结 TLS，把 `/` 转发到 server 容器的 8080 端口，注意保留 WebSocket upgrade 头。`server.public_address` 要填反代后对外暴露的 URL，这样生成的 agent 安装命令和 WebSocket 地址才是对的。反代还必须自己设置 `X-Forwarded-For`（Caddy 默认会设；Nginx 用 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）：登录限流和审计日志里的来源 IP 都以它为准，且只采信来自回环和私网地址的这个头。
 
 **Postgres 密码。** compose 和 `config.example.yaml` 里默认都是 `tolato/tolato/tolato`，保持一致。如果改了 compose 里的 `POSTGRES_PASSWORD`，记得把 `config.yaml` 里的 `database.dsn` 同步改掉 —— YAML 配置不支持读 env 变量。
 

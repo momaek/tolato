@@ -92,7 +92,7 @@ func TestExternalEnrollNode(t *testing.T) {
 	old := store.DB
 	store.DB = tx
 	defer func() { tx.Rollback(); store.DB = old }()
-	if err := tx.AutoMigrate(&model.User{}, &model.APIKey{}, &model.NodeGroup{}, &model.RegistrationToken{}); err != nil {
+	if err := tx.AutoMigrate(&model.User{}, &model.APIKey{}, &model.NodeGroup{}, &model.RegistrationToken{}, &model.AuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	create := func(v any) {

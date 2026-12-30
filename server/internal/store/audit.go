@@ -48,8 +48,12 @@ func createAuditLog(tx *gorm.DB, log *model.AuditLog) error {
 	// alone is not a commit watermark: another transaction can commit a larger
 	// ID while this insert is still in flight. Transaction-scoped locks work
 	// across server instances and only serialize writes for the same node.
-	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "tolato.audit."+log.NodeID).Error; err != nil {
-		return err
+	// Rows without a node have no such feed, and making every login wait for
+	// the last would let anyone who guesses passwords hold up the rest.
+	if log.NodeID != "" {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "tolato.audit."+log.NodeID).Error; err != nil {
+			return err
+		}
 	}
 	return tx.Create(log).Error
 }
@@ -63,7 +67,8 @@ type AuditLogFilter struct {
 	From, To *time.Time
 	// Metadata matches rows tagged with every one of these pairs, exactly.
 	Metadata map[string]string
-	// NodesOnly leaves out rows about accounts, which name no node.
+	// NodesOnly leaves out rows about accounts and credentials, which name no
+	// node.
 	NodesOnly bool
 }
 

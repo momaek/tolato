@@ -97,7 +97,7 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	r := gin.New()
 	// Not gin.Default(): its logger and recovery print query strings and
 	// headers, which is where agents carry their credentials.
-	r.Use(middleware.AccessLog(gin.DefaultWriter), middleware.Recovery())
+	r.Use(middleware.JoinForwardedFor(), middleware.AccessLog(gin.DefaultWriter), middleware.Recovery())
 
 	// Trust loopback + RFC1918 ranges. The server binds to 127.0.0.1 on the
 	// host (see docker-compose.yaml) and only to the container interface
@@ -105,7 +105,8 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	// are the host-side reverse proxy (often arriving as the docker bridge
 	// gateway, e.g. 172.22.0.1) or sibling containers — both trusted.
 	// Public callers can't reach the listening port without traversing the
-	// proxy, so X-Forwarded-For stays unspoofable.
+	// proxy, so X-Forwarded-For stays unspoofable. The rate limiter and the
+	// audit log's source addresses (middleware.SourceIP) both rest on this.
 	_ = r.SetTrustedProxies([]string{
 		"127.0.0.1", "::1",
 		"10.0.0.0/8",
@@ -135,7 +136,8 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	api.POST("/auth/totp/enroll", codeLimit, EnrollTOTP(deps))
 	api.GET("/auth/oidc/status", OIDCStatus(deps))
 	api.GET("/auth/oidc/login", OIDCLogin(deps))
-	api.GET("/auth/oidc/callback", OIDCCallback(deps))
+	// Anyone can call this, and each call that fails leaves an audit row.
+	api.GET("/auth/oidc/callback", middleware.RateLimit(30, time.Minute), OIDCCallback(deps))
 	api.POST("/auth/oidc/challenge", codeLimit, OIDCChallenge(deps))
 
 	// CLI login: the exchange is public because the caller is a `tolato auth

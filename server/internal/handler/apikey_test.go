@@ -94,7 +94,7 @@ func TestAPIKey_MustBeGivenAnExpiry(t *testing.T) {
 	now := time.Now()
 	past, far := now, now.Add(366*day)
 	for _, at := range []*time.Time{nil, &past, &far} {
-		if err := store.CreateAPIKey(&model.APIKey{ID: "x", Name: "x", KeyHash: "x", ExpiresAt: at}); !errors.Is(err, store.ErrAPIKeyExpiry) {
+		if err := store.CreateAPIKey(&model.APIKey{ID: "x", Name: "x", KeyHash: "x", ExpiresAt: at}, &model.AuditLog{}); !errors.Is(err, store.ErrAPIKeyExpiry) {
 			t.Errorf("stored a key expiring at %v: %v", at, err)
 		}
 	}

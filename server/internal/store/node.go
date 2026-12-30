@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,8 +13,10 @@ import (
 // --- Registration Tokens ---
 
 // CreateRegistrationToken creates a reusable registration token with expiry.
-// A non-positive expiry means the token never expires.
-func CreateRegistrationToken(aliasPrefix *string, nodeGroupID *string, expiry time.Duration) (*model.RegistrationToken, error) {
+// A non-positive expiry means the token never expires. audit says who asked and
+// from where; the entry commits with the token or not at all. It names the token
+// by fingerprint, since the token's id is the token.
+func CreateRegistrationToken(aliasPrefix *string, nodeGroupID *string, expiry time.Duration, audit *model.AuditLog) (*model.RegistrationToken, error) {
 	var expiresAt time.Time
 	if expiry > 0 {
 		expiresAt = time.Now().Add(expiry)
@@ -27,7 +30,30 @@ func CreateRegistrationToken(aliasPrefix *string, nodeGroupID *string, expiry ti
 		NodeGroupID: nodeGroupID,
 		ExpiresAt:   expiresAt,
 	}
-	if err := DB.Create(token).Error; err != nil {
+	expires := "never"
+	if expiry > 0 {
+		expires = model.AuditTime(expiresAt)
+	}
+	fingerprint := model.Fingerprint(token.ID)
+	audit.Command = fmt.Sprintf("[registration token created] fingerprint %s, expires %s", fingerprint, expires)
+	audit.Metadata = map[string]string{
+		model.AuditEvent:    model.EventRegistrationTokenCreated,
+		"token_fingerprint": fingerprint,
+		"expires_at":        expires,
+	}
+	if aliasPrefix != nil && *aliasPrefix != "" {
+		audit.Metadata["alias"] = model.AuditText(*aliasPrefix)
+	}
+	if nodeGroupID != nil && *nodeGroupID != "" {
+		audit.Metadata["node_group_id"] = *nodeGroupID
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(token).Error; err != nil {
+			return err
+		}
+		return createAuditLog(tx, audit)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return token, nil
@@ -54,11 +80,15 @@ func GetRegistrationToken(tokenID string) (*model.RegistrationToken, error) {
 // CreateNodeFromRegistration creates a new Node when an agent registers.
 // geo carries optional country/city/ASN resolved from reg.IP; pass a zero
 // geoip.Result if lookup was skipped or failed.
-func CreateNodeFromRegistration(reg model.AgentRegisterPayload, alias *string, agentSecret string, geo geoip.Result) (*model.Node, error) {
+//
+// This is where a node gets its first secret, so it is audited: the entry, which
+// says where the agent called from, commits with the node or not at all. token
+// is the registration token that let the agent in.
+func CreateNodeFromRegistration(reg model.AgentRegisterPayload, token *model.RegistrationToken, agentSecret string, geo geoip.Result, audit *model.AuditLog) (*model.Node, error) {
 	node := &model.Node{
 		ID:            uuid.New().String(),
 		Name:          reg.Hostname,
-		Alias:         alias,
+		Alias:         token.AliasPrefix,
 		IP:            reg.IP,
 		CountryCode:   geo.CountryCode,
 		City:          geo.City,
@@ -72,7 +102,23 @@ func CreateNodeFromRegistration(reg model.AgentRegisterPayload, alias *string, a
 		Status:        "online",
 		AgentSecret:   agentSecret,
 	}
-	if err := DB.Create(node).Error; err != nil {
+	name, fingerprint := model.AuditText(node.Name), model.Fingerprint(token.ID)
+	audit.Command = fmt.Sprintf("[node secret created] node %s %q, registration token %s", node.ID, name, fingerprint)
+	// The node is named in the metadata and not in NodeID: like every new
+	// credential, this is for admins only.
+	audit.Metadata = map[string]string{
+		model.AuditEvent:    model.EventNodeSecretCreated,
+		"node_id":           node.ID,
+		"node_name":         name,
+		"token_fingerprint": fingerprint,
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(node).Error; err != nil {
+			return err
+		}
+		return createAuditLog(tx, audit)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return node, nil

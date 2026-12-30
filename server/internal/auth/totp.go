@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/momaek/tolato/server/internal/model"
 )
 
 // RFC 6238 with the parameters every authenticator app assumes: SHA-1, six
@@ -92,6 +94,15 @@ func hashRecoveryCode(userID, normalized string) string {
 // normalizeCode strips what people add when retyping a code.
 func normalizeCode(code string) string {
 	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "", "\t", "", "\n", "").Replace(code))
+}
+
+// CodeMethod says what kind of code this looks like, for the audit log:
+// model.MethodRecovery or model.MethodTOTP.
+func CodeMethod(code string) string {
+	if len(normalizeCode(code)) == recoveryCodeChars {
+		return model.MethodRecovery
+	}
+	return model.MethodTOTP
 }
 
 // isTOTPCode tells a six-digit code from a recovery code.

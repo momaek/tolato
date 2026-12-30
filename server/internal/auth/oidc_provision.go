@@ -28,12 +28,14 @@ var usernameSanitizer = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 // Matching is by `sub`, never by email: an email address can be reassigned to a
 // different person at the IdP, and matching on it would hand them the old
 // account. The subject is the IdP's stable, non-reusable identifier.
+//
+// With ErrOIDCAccountDisabled, the user returned is the disabled one.
 func ResolveOIDCUser(id *OIDCIdentity, s model.OIDCSettings) (*model.User, error) {
 	user, err := store.GetUserByOIDCSubject(id.Subject)
 	switch {
 	case err == nil:
 		if user.Status != model.UserStatusActive {
-			return nil, ErrOIDCAccountDisabled
+			return user, ErrOIDCAccountDisabled
 		}
 		syncOIDCProfile(user, id)
 		return user, nil
@@ -50,7 +52,7 @@ func ResolveOIDCUser(id *OIDCIdentity, s model.OIDCSettings) (*model.User, error
 		if existing, err := store.GetUserByEmail(id.Email); err == nil {
 			if existing.AuthSource == model.AuthSourceLocal {
 				if existing.Status != model.UserStatusActive {
-					return nil, ErrOIDCAccountDisabled
+					return existing, ErrOIDCAccountDisabled
 				}
 				if err := store.ConvertToOIDC(existing.ID, id.Subject); err != nil {
 					return nil, fmt.Errorf("link oidc subject: %w", err)

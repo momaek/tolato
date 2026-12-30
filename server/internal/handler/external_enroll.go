@@ -87,7 +87,9 @@ func ExternalEnrollNode(deps *Deps) gin.HandlerFunc {
 		}
 
 		expiry := tokenLifetime(deps.Config.Security.AgentTokenExpiry, time.Duration(req.ExpiresIn)*time.Second)
-		token, err := store.CreateRegistrationToken(req.Alias, groupID, expiry)
+		audit, key := auditBy(c, externalSource(c)), c.GetString("api_key_id")
+		audit.APIKeyID = &key
+		token, err := store.CreateRegistrationToken(req.Alias, groupID, expiry, audit)
 		if err != nil {
 			internalError(c, "failed to create registration token")
 			return

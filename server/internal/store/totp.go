@@ -172,6 +172,7 @@ func ResetTOTP(userID string, audit *model.AuditLog) error {
 			return err
 		}
 		audit.Command = "[two-factor reset] user " + u.Username
+		audit.Metadata = map[string]string{model.AuditEvent: model.EventTOTPReset, model.AuditUsername: u.Username}
 		return createAuditLog(tx, audit)
 	})
 }

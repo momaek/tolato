@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/momaek/tolato/server/internal/authz"
+	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	"github.com/momaek/tolato/server/internal/node"
 	"github.com/momaek/tolato/server/internal/store"
@@ -35,6 +36,8 @@ type termInbound struct {
 //     server  -> output / exit / error / file_result
 func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		sourceIP := middleware.SourceIP(c)
+
 		conn, err := chatUpgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
 			log.Printf("[terminal_ws] upgrade failed: %v", err)
@@ -155,6 +158,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			Actor:    username,
 			Command:  "[terminal session opened]",
 			Source:   "terminal",
+			SourceIP: sourceIP,
 		})
 
 		startedAt := time.Now()
@@ -223,7 +227,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 				case model.WSTermTypeFileOp:
 					var p model.WSTermFileOpPayload
 					_ = json.Unmarshal(msg.Payload, &p)
-					go handleFileOp(ac, &p, writeToBrowser, nodeID, nodeName, user.ID, username)
+					go handleFileOp(ac, &p, writeToBrowser, nodeID, nodeName, user.ID, username, sourceIP)
 				}
 			}
 		}
@@ -257,6 +261,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			ExitCode:   &ec,
 			DurationMS: func() *int64 { v := dur * 1000; return &v }(),
 			Source:     "terminal",
+			SourceIP:   sourceIP,
 		})
 	}
 }
@@ -264,7 +269,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 // handleFileOp issues a one-shot Request against the agent; the response is
 // forwarded back to the browser as a file_result message tagged with the
 // browser-supplied ReqID.
-func handleFileOp(ac *node.AgentConn, p *model.WSTermFileOpPayload, writeToBrowser func(string, any) error, nodeID, nodeName, userID, actor string) {
+func handleFileOp(ac *node.AgentConn, p *model.WSTermFileOpPayload, writeToBrowser func(string, any) error, nodeID, nodeName, userID, actor, sourceIP string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -278,6 +283,7 @@ func handleFileOp(ac *node.AgentConn, p *model.WSTermFileOpPayload, writeToBrows
 			Actor:    actor,
 			Command:  fmt.Sprintf("file:%s %s", p.Op, p.Path),
 			Source:   "terminal/file_op",
+			SourceIP: sourceIP,
 		}
 		if errMsg != "" {
 			entry.Stderr = &errMsg

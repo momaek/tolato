@@ -291,10 +291,14 @@ type AuditLog struct {
 	DurationMS   *int64        `json:"duration_ms,omitempty"`
 	Confirmed    bool          `json:"confirmed" gorm:"default:false"`                   // required 2FA confirmation
 	Source       string        `json:"source" gorm:"type:text;not null;default:'webui'"` // webui, terminal, api, cli
-	APIKeyID     *string       `json:"api_key_id,omitempty" gorm:"type:text"`
+	// SourceIP is where the request came from (middleware.SourceIP). Empty on
+	// rows from before it was recorded, and for server-side commands.
+	SourceIP string  `json:"source_ip" gorm:"type:text;not null;default:''"`
+	APIKeyID *string `json:"api_key_id,omitempty" gorm:"type:text"`
 	// Metadata is whatever the API caller tagged the call with (a ticket, a
 	// run id, the person it acted for). Stored verbatim and never interpreted;
-	// the GIN index serves the audit page's exact-match filter.
+	// the GIN index serves the audit page's exact-match filter. On a row
+	// without a node it is ours; see AuditEvent.
 	Metadata  map[string]string `json:"metadata,omitempty" gorm:"type:jsonb;serializer:json;index:idx_audit_logs_metadata,type:gin"`
 	CreatedAt time.Time         `json:"created_at" gorm:"autoCreateTime;index;index:idx_audit_logs_node_time_id,priority:2"`
 
