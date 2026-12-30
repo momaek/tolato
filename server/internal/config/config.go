@@ -68,10 +68,21 @@ type DatabaseConfig struct {
 	DSN    string `yaml:"dsn"`
 }
 
+// The published placeholders. A server still using them encrypts nothing in
+// earnest, and accepts session tokens that anyone can sign.
+const (
+	DefaultEncryptKey = "tolato-default-encrypt-key-32b!"
+	DefaultJWTSecret  = "tolato-jwt-secret-change-me"
+)
+
 type SecurityConfig struct {
-	EncryptKey       string        `yaml:"encrypt_key"`
-	JWTSecret        string        `yaml:"jwt_secret"`
-	AgentTokenExpiry time.Duration `yaml:"agent_token_expiry"`
+	// EncryptKey protects authenticator (TOTP) secrets in the database. To
+	// replace it, move the old value to PreviousEncryptKeys; without that,
+	// every enrolled user is left with only their recovery codes.
+	EncryptKey          string        `yaml:"encrypt_key"`
+	PreviousEncryptKeys []string      `yaml:"previous_encrypt_keys"`
+	JWTSecret           string        `yaml:"jwt_secret"`
+	AgentTokenExpiry    time.Duration `yaml:"agent_token_expiry"`
 }
 
 type DefaultsConfig struct {
@@ -108,8 +119,8 @@ func Load(path string) (*Config, error) {
 			DSN:    "host=localhost user=tolato password=tolato dbname=tolato port=5432 sslmode=disable",
 		},
 		Security: SecurityConfig{
-			EncryptKey:       "tolato-default-encrypt-key-32b!",
-			JWTSecret:        "tolato-jwt-secret-change-me",
+			EncryptKey:       DefaultEncryptKey,
+			JWTSecret:        DefaultJWTSecret,
 			AgentTokenExpiry: 0, // 0 = never expires
 		},
 		Defaults: DefaultsConfig{

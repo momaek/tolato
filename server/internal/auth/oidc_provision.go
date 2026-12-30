@@ -51,13 +51,7 @@ func ResolveOIDCUser(id *OIDCIdentity, s model.OIDCSettings) (*model.User, error
 				if existing.Status != model.UserStatusActive {
 					return nil, ErrOIDCAccountDisabled
 				}
-				sub := id.Subject
-				updates := map[string]any{
-					"auth_source":   model.AuthSourceOIDC,
-					"oidc_subject":  &sub,
-					"password_hash": "", // the local password stops being a way in
-				}
-				if err := store.UpdateUser(existing.ID, updates); err != nil {
+				if err := store.ConvertToOIDC(existing.ID, id.Subject); err != nil {
 					return nil, fmt.Errorf("link oidc subject: %w", err)
 				}
 				return store.GetUserByID(existing.ID)

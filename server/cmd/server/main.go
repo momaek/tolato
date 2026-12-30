@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -27,6 +29,14 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "reset-totp" {
+		if err := runResetTOTP(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "reset-totp:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	configPath := flag.String("config", "config.yaml", "path to config file")
 	flag.Parse()
 
@@ -36,6 +46,21 @@ func main() {
 	}
 
 	middleware.JWTSecret = cfg.Security.JWTSecret
+
+	if cfg.Security.JWTSecret == config.DefaultJWTSecret {
+		log.Printf("WARNING: security.jwt_secret is the published default, so anyone can forge a session and " +
+			"skip signing in altogether. Set your own; everyone will have to sign in again.")
+	}
+
+	box, err := auth.NewSecretBox(cfg.Security.EncryptKey, cfg.Security.PreviousEncryptKeys...)
+	if err != nil {
+		log.Fatalf("Invalid config: %v", err)
+	}
+	if cfg.Security.EncryptKey == config.DefaultEncryptKey {
+		log.Printf("WARNING: security.encrypt_key is the published default, so authenticator secrets in the " +
+			"database are not protected. Set your own, and list the default under security.previous_encrypt_keys " +
+			"so that authenticators enrolled until now keep working.")
+	}
 
 	if err := store.InitDB(cfg.Database.DSN); err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
@@ -67,6 +92,8 @@ func main() {
 		GeoIP:       geoSvc,
 		Notifier:    notifier,
 		OIDC:        auth.NewOIDCManager(),
+		TOTP:        auth.NewSecondFactor(box, accountSuffix(cfg.Server.PublicAddress)),
+		Sockets:     handler.NewSocketRegistry(),
 		Version:     version,
 	}
 
@@ -102,6 +129,7 @@ func main() {
 		}
 	}
 
+	go deps.Sockets.Run(rootCtx)
 	go runOfflineMonitor(rootCtx, settingsCache, notifier, nm)
 
 	<-rootCtx.Done()
@@ -117,6 +145,15 @@ func main() {
 	}
 
 	log.Println("Bye")
+}
+
+// accountSuffix tells apart the entries of several Tolato servers in one
+// authenticator app. Empty when the public address isn't configured.
+func accountSuffix(publicAddress string) string {
+	if u, err := url.Parse(publicAddress); err == nil && u.Host != "" {
+		return "@" + u.Host
+	}
+	return ""
 }
 
 // runGeoIPRefresh re-downloads the .mmdb files on the configured interval.

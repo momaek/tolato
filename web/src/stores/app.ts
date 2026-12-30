@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { login as apiLogin, getCurrentUser } from '@/services/api'
-import type { LoginRequest, UserItem } from '@/types/api'
+import { getCurrentUser } from '@/services/api'
+import { wsService } from '@/services/ws'
+import type { LoginResponse, UserItem } from '@/types/api'
 
 const USER_KEY = 'user'
 
@@ -35,20 +36,28 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  async function login(credentials: LoginRequest) {
-    const res = await apiLogin(credentials)
+  // Takes over the session that a completed second step returned.
+  function adoptSession(res: LoginResponse) {
     token.value = res.token
     localStorage.setItem('token', res.token)
     setUser(res.user)
+    // After a change of authenticator the open chat socket holds a dead token.
+    wsService.renew(res.token)
   }
 
   // Adopts a token minted by the single sign-on callback, then fetches the
-  // identity behind it. Unlike login() there are no credentials to post — the
+  // identity behind it. Unlike a password login there is no second step — the
   // server already authenticated the user against the identity provider.
   async function adoptToken(newToken: string) {
     token.value = newToken
     localStorage.setItem('token', newToken)
-    setUser(await getCurrentUser())
+    try {
+      setUser(await getCurrentUser())
+    } catch (err) {
+      token.value = null
+      localStorage.removeItem('token')
+      throw err
+    }
   }
 
   // Refreshes the cached identity from the server. Called on app start so a
@@ -79,7 +88,7 @@ export const useAppStore = defineStore('app', () => {
     user,
     isAuthenticated,
     isAdmin,
-    login,
+    adoptSession,
     logout,
     adoptToken,
     refreshUser,

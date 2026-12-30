@@ -33,7 +33,10 @@ database:
   dsn: host=postgres user=tolato password=tolato dbname=tolato port=5432 sslmode=disable
 
 security:
-  # CHANGE ME — 32 bytes, used to encrypt secrets at rest in the DB.
+  # CHANGE ME — 32 bytes, used to encrypt authenticator (TOTP) secrets in the DB.
+  # Keep it: if it is lost or changed, users can only sign in with a recovery
+  # code. To replace it, list the old value here as well:
+  #   previous_encrypt_keys: ["<old value>"]
   encrypt_key: "tolato-default-encrypt-key-32b!"
   # CHANGE ME — signs JWT session tokens.
   jwt_secret: "tolato-jwt-secret-change-me"

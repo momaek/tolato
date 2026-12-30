@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/momaek/tolato/server/internal/authz"
+	"github.com/momaek/tolato/server/internal/middleware"
 	"github.com/momaek/tolato/server/internal/model"
 	"github.com/momaek/tolato/server/internal/store"
 )
@@ -80,6 +81,8 @@ func ListAuditLogs(deps *Deps) gin.HandlerFunc {
 
 		filter := store.AuditLogFilter{
 			ID: q.ID, NodeID: q.NodeID, Keyword: q.Keyword, From: fromTime, To: toTime, Metadata: metadata,
+			// Being granted every node doesn't make other people's accounts visible.
+			NodesOnly: !middleware.IsAdmin(c),
 		}
 		logs, total, err := store.ListAuditLogsScoped(q.Page, q.PageSize, filter, visibleIDs, unrestricted)
 		if err != nil {

@@ -41,6 +41,9 @@ func InitDB(dsn string) error {
 	// Auto-migrate all models
 	if err := db.AutoMigrate(
 		&model.User{},
+		&model.UserTOTP{},
+		&model.TOTPRecoveryCode{},
+		&model.LoginChallenge{},
 		&model.UserGroup{},
 		&model.UserGroupMember{},
 		&model.NodeGroup{},

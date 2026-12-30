@@ -81,6 +81,10 @@ type User struct {
 	// GORM's default naming would split the initialism into "o_id_c_subject".
 	OIDCSubject *string `json:"-" gorm:"column:oidc_subject;type:text;uniqueIndex"`
 
+	// SessionEpoch is stamped into every session token. Raising it ends all of
+	// the user's sessions at once; see middleware.Claims.ValidFor.
+	SessionEpoch int64 `json:"-" gorm:"not null;default:0"`
+
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt   time.Time  `json:"updated_at" gorm:"autoUpdateTime"`

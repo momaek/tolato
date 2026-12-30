@@ -200,7 +200,7 @@ type rotateReply struct {
 func (s *secretServer) rotateAs(userID, nodeID string) rotateReply {
 	req, _ := http.NewRequest("POST", s.url+"/api/nodes/"+nodeID+"/rotate-secret", nil)
 	if userID != "" {
-		token, _, err := middleware.GenerateToken(&model.User{ID: userID})
+		token, _, err := middleware.GenerateToken(&model.User{ID: userID}, middleware.AuthMethodTOTP)
 		if err != nil {
 			s.t.Error(err)
 		}

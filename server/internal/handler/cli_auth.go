@@ -41,6 +41,7 @@ const (
 // pendingCLIAuth is one approved-but-not-yet-collected login.
 type pendingCLIAuth struct {
 	userID     string
+	epoch      int64  // of the approving session
 	challenge  string // base64url(sha256(verifier)), from the CLI
 	permission string
 	label      string
@@ -123,6 +124,7 @@ func CLIAuthorize(deps *Deps) gin.HandlerFunc {
 		sweepCLICodes(now)
 		cliAuth.codes[code] = pendingCLIAuth{
 			userID:     middleware.CurrentUserID(c),
+			epoch:      c.GetInt64(middleware.CtxEpoch),
 			challenge:  req.CodeChallenge,
 			permission: permission,
 			label:      cliKeyName(req.Label),
@@ -178,9 +180,10 @@ func CLIExchange(deps *Deps) gin.HandlerFunc {
 		}
 
 		// The approving account may have been disabled between consent and
-		// collection; a key must never outlive its owner.
+		// collection; a key must never outlive its owner. Nor may one come out
+		// of a session that has been ended since.
 		owner, err := store.GetUserByID(pending.userID)
-		if err != nil || owner.Status != model.UserStatusActive {
+		if err != nil || owner.Status != model.UserStatusActive || owner.SessionEpoch != pending.epoch {
 			c.JSON(http.StatusUnauthorized, model.ErrorResponse{Error: "unauthorized", Message: "account is no longer active"})
 			return
 		}

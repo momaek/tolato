@@ -149,8 +149,10 @@ Next steps:
        server.public_address   — your public URL (e.g. https://tolato.example.com)
        server.allowed_origins  — [ "https://tolato.example.com" ]
      then:  docker compose restart server
-  3. Log in. The home page walks you through adding your first node and
-     installing Tolato into your AI agent (Claude Code, Codex, ...).
+  3. Log in. The first login sets up an authenticator app (TOTP) and gives you
+     recovery codes; save those too. The home page then walks you through
+     adding your first node and installing Tolato into your AI agent (Claude
+     Code, Codex, ...).
 
 Useful commands (run in $(pwd)):
   docker compose logs -f server

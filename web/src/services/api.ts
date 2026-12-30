@@ -1,7 +1,11 @@
 import axios from 'axios'
 import type {
   LoginRequest,
+  LoginChallenge,
   LoginResponse,
+  SecondStepRequest,
+  TOTPReauthRequest,
+  TOTPStatus,
   ConversationSummary,
   ConversationDetail,
   CreateConversationRequest,
@@ -46,7 +50,6 @@ import type {
   UserAccessResponse,
   UserAccessItem,
 } from '@/types/api'
-import router from '@/router'
 
 const api = axios.create({
   baseURL: '/api',
@@ -65,13 +68,25 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-// Response interceptor: handle 401
+// Response interceptor: a 401 for the session we hold means it has ended. A 401
+// without one (wrong password on the login page), or for a token that has been
+// replaced meanwhile, says nothing about the current session.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const token = localStorage.getItem('token')
+    const headers = error.config?.headers
+    const sent = headers?.get?.('Authorization') ?? headers?.Authorization
+    if (error.response?.status === 401 && token && sent === `Bearer ${token}`) {
       localStorage.removeItem('token')
-      router.push('/login')
+      localStorage.removeItem('user')
+      // A full navigation, as in the store's logout(): it also drops the copy
+      // of the token in memory, with which the router would bounce us off the
+      // login page again.
+      const { pathname, search } = window.location
+      if (pathname !== '/login') {
+        window.location.assign(`/login?redirect=${encodeURIComponent(pathname + search)}`)
+      }
     }
     return Promise.reject(error)
   }
@@ -79,9 +94,38 @@ api.interceptors.response.use(
 
 // --- Auth ---
 
-export async function login(data: LoginRequest): Promise<LoginResponse> {
-  const res = await api.post<LoginResponse>('/auth/login', data)
+/** A correct password only earns a challenge for the second step. */
+export async function login(data: LoginRequest): Promise<LoginChallenge> {
+  const res = await api.post<LoginChallenge>('/auth/login', data)
   return res.data
+}
+
+/** Second step with an authenticator code or a recovery code. */
+export async function verifyTOTP(data: SecondStepRequest): Promise<LoginResponse> {
+  const res = await api.post<LoginResponse>('/auth/totp/verify', data)
+  return res.data
+}
+
+/** Second step that activates the secret from the challenge's enrollment. */
+export async function enrollTOTP(data: SecondStepRequest): Promise<LoginResponse> {
+  const res = await api.post<LoginResponse>('/auth/totp/enroll', data)
+  return res.data
+}
+
+export async function getTOTPStatus(): Promise<TOTPStatus> {
+  const res = await api.get<TOTPStatus>('/auth/totp')
+  return res.data
+}
+
+/** Starts moving to a new authenticator; finish with enrollTOTP. */
+export async function rebindTOTP(data: TOTPReauthRequest): Promise<LoginChallenge> {
+  const res = await api.post<LoginChallenge>('/auth/totp/rebind', data)
+  return res.data
+}
+
+export async function regenerateRecoveryCodes(data: TOTPReauthRequest): Promise<string[]> {
+  const res = await api.post<{ recovery_codes: string[] }>('/auth/totp/recovery-codes', data)
+  return res.data.recovery_codes
 }
 
 export async function getCurrentUser(): Promise<UserItem> {
@@ -197,6 +241,11 @@ export async function updateUser(id: string, data: UpdateUserRequest): Promise<U
 
 export async function deleteUser(id: string): Promise<void> {
   await api.delete(`/users/${id}`)
+}
+
+/** For a user who lost their authenticator: they enroll a new one next login. */
+export async function resetUserTOTP(id: string): Promise<void> {
+  await api.post(`/users/${id}/reset-totp`)
 }
 
 export interface VersionInfo {

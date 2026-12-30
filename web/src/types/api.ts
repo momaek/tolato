@@ -29,10 +29,39 @@ export interface LoginRequest {
   password: string
 }
 
+export interface TOTPEnrollment {
+  secret: string // base32
+  otpauth_uri: string
+}
+
+export interface LoginChallenge {
+  status: 'totp_required' | 'totp_enrollment_required'
+  challenge_token: string
+  expires_at: string // ISO 8601
+  enrollment?: TOTPEnrollment
+}
+
+export interface SecondStepRequest {
+  challenge_token: string
+  code: string
+}
+
+export interface TOTPReauthRequest {
+  password: string
+  code: string
+}
+
+export interface TOTPStatus {
+  enabled: boolean
+  recovery_codes_remaining: number
+}
+
 export interface LoginResponse {
   token: string
   expires_at: string // ISO 8601
   user: UserItem
+  /** Only right after enrolling an authenticator, and never again. */
+  recovery_codes?: string[]
 }
 
 // --- Users ---
@@ -51,6 +80,7 @@ export interface UserItem {
   auth_source: AuthSource
   last_login_at?: string
   created_at: string
+  totp_enabled?: boolean // user list only
 }
 
 export interface OIDCGroupMapping {
@@ -491,7 +521,7 @@ export interface AuditLogItem {
   truncated?: boolean
   duration_ms?: number
   confirmed: boolean
-  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli'
+  source: 'webui' | 'terminal' | 'terminal/file_op' | 'api' | 'cli' | 'server-cli'
   metadata?: Record<string, string> // tags the API caller attached to the call
   created_at: string
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/momaek/tolato/server/internal/auth"
@@ -31,6 +32,8 @@ type Deps struct {
 	GeoIP       *geoip.Service     // may be nil when geoip is disabled
 	Notifier    *notify.Dispatcher // node offline/online notifications
 	OIDC        *auth.OIDCManager  // caches the discovered SSO provider
+	TOTP        *auth.SecondFactor // the second step of every password login
+	Sockets     *SocketRegistry    // live browser sockets; SetupRouter fills it in if nil
 	Version     string             // server build version (e.g. "v0.8.10"), "dev" in local builds
 }
 
@@ -43,9 +46,9 @@ var errAuth = errors.New("invalid or expired token")
 //
 // The WebSocket handlers can't run through JWTAuth (the token arrives in the
 // first frame, not a header), so this is the equivalent gate: signature, then a
-// database lookup that re-checks the account still exists and is active. A
-// long-lived socket is only authorized at connect time, so a user disabled
-// mid-session keeps their current socket until it drops — new ones are refused.
+// database lookup that re-checks the account still exists and is active, and
+// that the session hasn't been ended. Callers register the socket with
+// deps.Sockets, which hangs up when any of that stops being true.
 func (d *Deps) AuthenticateToken(tokenString string) (*model.User, error) {
 	claims, err := middleware.ParseTokenString(tokenString)
 	if err != nil {
@@ -58,7 +61,7 @@ func (d *Deps) AuthenticateToken(tokenString string) (*model.User, error) {
 	if err != nil {
 		return nil, errAuth
 	}
-	if user.Status != model.UserStatusActive {
+	if user.Status != model.UserStatusActive || !claims.ValidFor(user) {
 		return nil, errAuth
 	}
 	return user, nil
@@ -79,11 +82,17 @@ const (
 var routeBodyLimits = map[string]int64{
 	"/api/auth/login":         maxPublicBodyBytes,
 	"/api/auth/cli/exchange":  maxPublicBodyBytes,
+	"/api/auth/totp/verify":   maxPublicBodyBytes,
+	"/api/auth/totp/enroll":   maxPublicBodyBytes,
 	"/api/v1/nodes/:id/files": maxFileOpBodyBytes,
 }
 
 // SetupRouter creates and configures the Gin router with all routes.
 func SetupRouter(deps *Deps) *gin.Engine {
+	if deps.Sockets == nil {
+		deps.Sockets = NewSocketRegistry()
+	}
+
 	r := gin.New()
 	// Not gin.Default(): its logger and recovery print query strings and
 	// headers, which is where agents carry their credentials.
@@ -112,7 +121,17 @@ func SetupRouter(deps *Deps) *gin.Engine {
 
 	// Auth (no JWT required). The SSO endpoints are necessarily public: they
 	// are what a not-yet-signed-in browser walks through.
-	api.POST("/auth/login", LoginHandler(deps))
+	//
+	// Each login attempt costs a bcrypt comparison, and each correct one can push
+	// out the user's oldest open challenge, so attempts are limited per address.
+	api.POST("/auth/login", middleware.RateLimit(20, time.Minute), LoginHandler(deps))
+	// The second step of a password login. Public because there is no session
+	// yet; what authorizes the caller is the challenge token that a correct
+	// password earned. The limiter is on top of the per-challenge and per-user
+	// failure counts in auth.SecondFactor.
+	codeLimit := middleware.RateLimit(30, time.Minute)
+	api.POST("/auth/totp/verify", codeLimit, VerifyTOTP(deps))
+	api.POST("/auth/totp/enroll", codeLimit, EnrollTOTP(deps))
 	api.GET("/auth/oidc/status", OIDCStatus(deps))
 	api.GET("/auth/oidc/login", OIDCLogin(deps))
 	api.GET("/auth/oidc/callback", OIDCCallback(deps))
@@ -136,6 +155,9 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	protected.GET("/auth/me", CurrentUser(deps))
 	protected.PUT("/auth/password", ChangeOwnPassword(deps))
 	protected.POST("/auth/cli/authorize", CLIAuthorize(deps))
+	protected.GET("/auth/totp", TOTPStatus(deps))
+	protected.POST("/auth/totp/rebind", codeLimit, RebindTOTP(deps))
+	protected.POST("/auth/totp/recovery-codes", codeLimit, RegenerateRecoveryCodes(deps))
 
 	// User groups, node groups and grants — the permission model's admin surface
 	admin.GET("/user-groups", ListUserGroups(deps))
@@ -155,6 +177,7 @@ func SetupRouter(deps *Deps) *gin.Engine {
 	admin.POST("/users", CreateUser(deps))
 	admin.PUT("/users/:id", UpdateUser(deps))
 	admin.DELETE("/users/:id", DeleteUser(deps))
+	admin.POST("/users/:id/reset-totp", ResetUserTOTP(deps))
 
 	// The grant list resolved into effective access, from either direction.
 	admin.GET("/users/:id/access", UserAccess(deps))

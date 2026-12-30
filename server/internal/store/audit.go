@@ -29,6 +29,12 @@ const (
 
 // CreateAuditLog creates a new audit log entry, clipping oversized fields.
 func CreateAuditLog(log *model.AuditLog) error {
+	return DB.Transaction(func(tx *gorm.DB) error { return createAuditLog(tx, log) })
+}
+
+// createAuditLog writes the entry inside tx, for a caller whose change must not
+// happen unrecorded.
+func createAuditLog(tx *gorm.DB, log *model.AuditLog) error {
 	log.Command = model.ClipOutput(log.Command, maxAuditCommand)
 	for _, output := range []**string{&log.Stdout, &log.Stderr} {
 		// Repoint rather than write through: the caller still needs the original.
@@ -42,12 +48,10 @@ func CreateAuditLog(log *model.AuditLog) error {
 	// alone is not a commit watermark: another transaction can commit a larger
 	// ID while this insert is still in flight. Transaction-scoped locks work
 	// across server instances and only serialize writes for the same node.
-	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "tolato.audit."+log.NodeID).Error; err != nil {
-			return err
-		}
-		return tx.Create(log).Error
-	})
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "tolato.audit."+log.NodeID).Error; err != nil {
+		return err
+	}
+	return tx.Create(log).Error
 }
 
 // AuditLogFilter narrows an audit log listing. Nil and empty fields don't
@@ -59,6 +63,8 @@ type AuditLogFilter struct {
 	From, To *time.Time
 	// Metadata matches rows tagged with every one of these pairs, exactly.
 	Metadata map[string]string
+	// NodesOnly leaves out rows about accounts, which name no node.
+	NodesOnly bool
 }
 
 // ListAuditLogs returns paginated audit logs with optional filters. Rows whose
@@ -75,6 +81,9 @@ func ListAuditLogsScoped(page, pageSize int, f AuditLogFilter, visibleNodeIDs []
 
 	if !unrestricted {
 		query = query.Where("node_id IN ?", visibleNodeIDs)
+	}
+	if f.NodesOnly {
+		query = query.Where("node_id <> ''")
 	}
 	if f.ID != nil {
 		query = query.Where("id = ?", *f.ID)

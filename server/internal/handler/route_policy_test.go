@@ -21,6 +21,8 @@ import (
 // about the public attack surface and must be added deliberately.
 var publicRoutes = map[string]bool{
 	"POST /api/auth/login":        true,
+	"POST /api/auth/totp/verify":  true, // guarded by the challenge a correct password earned
+	"POST /api/auth/totp/enroll":  true, // same
 	"GET /api/auth/oidc/status":   true,
 	"GET /api/auth/oidc/login":    true,
 	"GET /api/auth/oidc/callback": true,

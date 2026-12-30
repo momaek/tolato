@@ -2,7 +2,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { UserPlus, Trash2, KeyRound, Loader2, ServerCog } from 'lucide-vue-next'
+import { UserPlus, Trash2, KeyRound, Loader2, ServerCog, ShieldOff } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -29,7 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { getUsers, createUser, updateUser, deleteUser, getUserAccess } from '@/services/api'
+import { getUsers, createUser, updateUser, deleteUser, getUserAccess, resetUserTOTP } from '@/services/api'
 import { useAppStore } from '@/stores/app'
 import type { UserItem, UserRole, NodeAccessItem } from '@/types/api'
 
@@ -142,6 +142,26 @@ async function handleReset() {
   }
 }
 
+// --- Two-factor reset ---
+
+const totpTarget = ref<UserItem | null>(null)
+const totpResetting = ref(false)
+
+async function handleResetTotp() {
+  if (!totpTarget.value) return
+  totpResetting.value = true
+  try {
+    await resetUserTOTP(totpTarget.value.id)
+    toast.success(t('users.totpReset'))
+    totpTarget.value = null
+    await load()
+  } catch (err) {
+    reportError(err, t('users.failedToResetTotp'))
+  } finally {
+    totpResetting.value = false
+  }
+}
+
 // --- Effective access ("what can this person reach?") ---
 //
 // The grant list says what rules exist; this answers what they add up to for
@@ -234,6 +254,9 @@ function formatDate(value?: string) {
             {{ user.username }}
             <Badge v-if="isSelf(user)" variant="secondary" class="ml-2">{{ $t('users.you') }}</Badge>
             <Badge v-if="user.auth_source === 'oidc'" variant="outline" class="ml-2">SSO</Badge>
+            <Badge v-else :variant="user.totp_enabled ? 'secondary' : 'outline'" class="ml-2">
+              {{ user.totp_enabled ? $t('users.twoFactor') : $t('users.twoFactorOff') }}
+            </Badge>
           </TableCell>
           <TableCell>{{ user.display_name }}</TableCell>
           <TableCell>
@@ -284,6 +307,17 @@ function formatDate(value?: string) {
                 @click="openReset(user)"
               >
                 <KeyRound class="h-3.5 w-3.5" />
+              </Button>
+              <!-- One's own is changed under Settings, which asks for proof. -->
+              <Button
+                v-if="user.auth_source === 'local' && user.totp_enabled"
+                size="icon-sm"
+                variant="ghost"
+                :disabled="isSelf(user)"
+                :title="$t('users.resetTotp')"
+                @click="totpTarget = user"
+              >
+                <ShieldOff class="h-3.5 w-3.5" />
               </Button>
               <Button
                 size="icon-sm"
@@ -363,6 +397,25 @@ function formatDate(value?: string) {
           <Button :disabled="resetPassword.length < 8 || resetting" @click="handleReset">
             <Loader2 v-if="resetting" class="mr-2 h-4 w-4 animate-spin" />
             {{ $t('users.resetPassword') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- Reset two-factor -->
+    <Dialog :open="!!totpTarget" @update:open="(v) => { if (!v) totpTarget = null }">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ $t('users.resetTotp') }}</DialogTitle>
+        </DialogHeader>
+        <p class="text-sm" style="color: var(--muted-foreground)">
+          {{ $t('users.resetTotpWarning', { name: totpTarget?.username }) }}
+        </p>
+        <DialogFooter>
+          <Button variant="outline" @click="totpTarget = null">{{ $t('common.cancel') }}</Button>
+          <Button variant="destructive" :disabled="totpResetting" @click="handleResetTotp">
+            <Loader2 v-if="totpResetting" class="mr-2 h-4 w-4 animate-spin" />
+            {{ $t('users.resetTotpConfirm') }}
           </Button>
         </DialogFooter>
       </DialogContent>

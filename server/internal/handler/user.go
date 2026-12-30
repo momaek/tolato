@@ -26,9 +26,18 @@ func ListUsers(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
+		enrolled, err := store.TOTPUserIDs()
+		if err != nil {
+			internalError(c, "failed to list users")
+			return
+		}
+
 		items := make([]model.UserItem, 0, len(users))
 		for i := range users {
-			items = append(items, toUserItem(&users[i]))
+			item := toUserItem(&users[i])
+			on := enrolled[item.ID]
+			item.TOTPEnabled = &on
+			items = append(items, item)
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items})
 	}
@@ -220,6 +229,8 @@ func UpdateUser(deps *Deps) gin.HandlerFunc {
 				return
 			}
 			updates["password_hash"] = hash
+			// Whoever holds a session got it with the old password.
+			updates["session_epoch"] = gorm.Expr("session_epoch + 1")
 		}
 
 		if len(updates) == 0 {
@@ -237,6 +248,8 @@ func UpdateUser(deps *Deps) gin.HandlerFunc {
 			})
 			return
 		}
+		// Disabling an account or resetting its password ends its sessions.
+		deps.Sockets.Sweep()
 
 		updated, err := store.GetUserByID(id)
 		if err != nil {
@@ -289,6 +302,7 @@ func DeleteUser(deps *Deps) gin.HandlerFunc {
 			})
 			return
 		}
+		deps.Sockets.Sweep()
 
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}

@@ -46,6 +46,11 @@ class WebSocketService {
     this.doConnect()
   }
 
+  /** Moves a connection in use, or one waiting to reconnect, to a new token. */
+  renew(token: string) {
+    if (this.url && this.shouldReconnect) this.connect(token)
+  }
+
   disconnect() {
     this.shouldReconnect = false
     if (this.reconnectTimer) {
@@ -91,18 +96,19 @@ class WebSocketService {
       this.ws = null
     }
     this.setState('connecting')
-    this.ws = new WebSocket(this.url)
+    const ws = new WebSocket(this.url)
+    this.ws = ws
 
-    this.ws.onopen = () => {
+    ws.onopen = () => {
       // Send auth message as the first message (token is NOT in the URL)
-      this.ws?.send(JSON.stringify({
+      ws.send(JSON.stringify({
         type: 'auth',
         payload: { token: this.token }
       }))
       // Connection state will be set to 'connected' when we receive 'auth_ok'
     }
 
-    this.ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
       try {
         const msg: WSMessage = JSON.parse(event.data)
 
@@ -129,14 +135,17 @@ class WebSocketService {
       }
     }
 
-    this.ws.onclose = () => {
+    ws.onclose = () => {
+      // Closed because another took its place: reconnecting now would close
+      // that one in turn, and so on forever.
+      if (this.ws !== ws) return
       if (this.shouldReconnect) {
         this.setState('disconnected')
         this.scheduleReconnect()
       }
     }
 
-    this.ws.onerror = () => {
+    ws.onerror = () => {
       // onclose will be called after onerror
     }
   }
