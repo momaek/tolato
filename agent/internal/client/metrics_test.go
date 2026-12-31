@@ -167,10 +167,20 @@ func TestSlowLinkDeliversMetricsWithoutReconnecting(t *testing.T) {
 		}
 		if first {
 			time.Sleep(2 * time.Second) // the link stalls with the frame in flight
-			err := conn.ReadJSON(&msg)
+			// Not ReadJSON: since Go 1.27 json.Decoder copies its whole buffer
+			// onto itself for every few KB read. That is free in a normal build,
+			// but -race checks all of it each time, and a frame this big then
+			// takes longer than the write deadline.
+			_, frame, err := conn.ReadMessage()
+			if err == nil {
+				err = json.Unmarshal(frame, &msg)
+			}
 			result <- err
 		}
-		for conn.ReadJSON(&msg) == nil {
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
 		}
 	}))
 	defer srv.Close()

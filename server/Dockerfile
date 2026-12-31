@@ -30,7 +30,7 @@ RUN pnpm build
 # Pin to BUILDPLATFORM and cross-compile via GOARCH=$TARGETARCH. Without this,
 # buildx runs the Go compiler under QEMU on the foreign arch (e.g. arm64),
 # which is 5-15x slower than native cross-compilation.
-FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS server-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS server-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

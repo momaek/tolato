@@ -49,9 +49,9 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          # cli/go.mod carries `toolchain go1.24.1`; matching it here avoids
+          # cli/go.mod requires `go 1.27.5`; matching it here avoids
           # making every job download a second toolchain before it can build.
-          go-version: '1.24'
+          go-version: '1.27.5'
           cache-dependency-path: cli/go.sum
 
       - name: build

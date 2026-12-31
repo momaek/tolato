@@ -1,8 +1,6 @@
 module github.com/momaek/tolato/server
 
-go 1.23.0
-
-toolchain go1.24.3
+go 1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.11.0

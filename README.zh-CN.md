@@ -155,7 +155,7 @@ docker compose pull server && docker compose up -d
 
 ### 前置依赖
 
-- Go 1.23+
+- Go 1.27.5+
 - Node.js 20+ + pnpm
 - Docker（跑 Postgres 用）或已有的 Postgres 实例
 
