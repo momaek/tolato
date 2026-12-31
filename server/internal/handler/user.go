@@ -241,14 +241,15 @@ func UpdateUser(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		if err := store.UpdateUser(id, updates); err != nil {
+		if err := store.UpdateUserAsAdmin(id, updates, auditBy(c, "webui")); err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{
 				Error:   "internal_error",
 				Message: "failed to update user",
 			})
 			return
 		}
-		// Disabling an account or resetting its password ends its sessions.
+		// Disabling an account, resetting its password or changing its role ends
+		// its sessions.
 		deps.Sockets.Sweep()
 
 		updated, err := store.GetUserByID(id)

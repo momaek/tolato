@@ -22,11 +22,14 @@ import TotpEnroll from './TotpEnroll.vue'
 const { t } = useI18n()
 const appStore = useAppStore()
 
+const emit = defineEmits<{ status: [status: TOTPStatus] }>()
+
 const status = ref<TOTPStatus | null>(null)
 
 async function load() {
   try {
     status.value = await getTOTPStatus()
+    emit('status', status.value)
   } catch {
     toast.error(t('settings.account.totp.failedToLoad'))
   }

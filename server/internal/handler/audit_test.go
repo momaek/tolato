@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/momaek/tolato/server/internal/model"
 )
 
 func TestValidateMetadata(t *testing.T) {
@@ -32,6 +33,7 @@ func TestValidateMetadata(t *testing.T) {
 		{"NUL in value", map[string]string{"k": "a\x00b"}, false},
 		{"invalid UTF-8", map[string]string{"k": "\xff"}, false},
 		{"too many keys", tooMany, false},
+		{"the server's own key", map[string]string{model.AuditSanitized: "command"}, false},
 	}
 	for _, tt := range tests {
 		err := validateMetadata(tt.in)

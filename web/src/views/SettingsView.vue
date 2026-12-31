@@ -57,7 +57,9 @@ import {
   getUserGroups,
 } from '@/services/api'
 import { useAppStore } from '@/stores/app'
+import CodeInput from '@/components/auth/CodeInput.vue'
 import TwoFactorSettings from '@/components/auth/TwoFactorSettings.vue'
+import { errorCode, secondFactorError } from '@/lib/secondFactor'
 import { API_KEY_DAYS, DEFAULT_API_KEY_DAYS, apiKeyState, isUnlimitedKey } from '@/lib/apiKey'
 import { useOnboardingStore } from '@/stores/onboarding'
 import type { GroupItem } from '@/types/api'
@@ -530,11 +532,19 @@ async function copyRedirectURL() {
 
 // --- Account (self-service) ---
 
-const pw = ref({ current: '', next: '', confirm: '' })
+const pw = ref({ current: '', next: '', confirm: '', code: '' })
 const pwSaving = ref(false)
+// Assumed until TwoFactorSettings knows better, since signing in requires it.
+const hasAuthenticator = ref(true)
+// Reloads TwoFactorSettings, for the number of recovery codes left.
+const twoFactorKey = ref(0)
 
 const canChangePassword = computed(
-  () => pw.value.current.length > 0 && pw.value.next.length >= 8 && pw.value.confirm.length > 0,
+  () =>
+    pw.value.current.length > 0 &&
+    pw.value.next.length >= 8 &&
+    pw.value.confirm.length > 0 &&
+    (!hasAuthenticator.value || pw.value.code.trim() !== ''),
 )
 
 async function handleChangePassword() {
@@ -545,12 +555,24 @@ async function handleChangePassword() {
   }
   pwSaving.value = true
   try {
-    await changeOwnPassword({ current_password: pw.value.current, new_password: pw.value.next })
-    pw.value = { current: '', next: '', confirm: '' }
+    const session = await changeOwnPassword({
+      current_password: pw.value.current,
+      new_password: pw.value.next,
+      totp_code: hasAuthenticator.value ? pw.value.code : undefined,
+    })
+    // The change ended the session this page was using.
+    appStore.adoptSession(session)
+    pw.value = { current: '', next: '', confirm: '', code: '' }
+    twoFactorKey.value++
     toast.success(t('settings.account.passwordChanged'))
   } catch (err) {
-    const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
-    toast.error(message || t('settings.account.failedToChange'))
+    if (['wrong_password', 'invalid_code', 'totp_required', 'totp_locked', 'rate_limited'].includes(errorCode(err) ?? '')) {
+      toast.error(secondFactorError(err, pw.value.code))
+    } else {
+      const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+      toast.error(message || t('settings.account.failedToChange'))
+    }
+    pw.value.code = '' // each code works once
   } finally {
     pwSaving.value = false
   }
@@ -1690,6 +1712,13 @@ function closeCreateDialog() {
               <label class="text-sm font-medium">{{ $t('settings.account.confirmPassword') }}</label>
               <Input v-model="pw.confirm" type="password" class="mt-1.5" autocomplete="new-password" />
             </div>
+            <div v-if="hasAuthenticator">
+              <label for="password-code" class="text-sm font-medium">{{ $t('settings.account.totp.codeOrRecovery') }}</label>
+              <CodeInput id="password-code" v-model="pw.code" recovery class="mt-1.5" />
+            </div>
+            <p class="text-xs" style="color: var(--muted-foreground)">
+              {{ $t('settings.account.changePasswordHint') }}
+            </p>
             <Button :disabled="!canChangePassword || pwSaving" @click="handleChangePassword">
               <Loader2 v-if="pwSaving" class="mr-2 h-4 w-4 animate-spin" />
               {{ $t('settings.account.changePassword') }}
@@ -1699,7 +1728,7 @@ function closeCreateDialog() {
 
         <Separator />
 
-        <TwoFactorSettings />
+        <TwoFactorSettings :key="twoFactorKey" @status="(s) => (hasAuthenticator = s.enabled)" />
 
         <Separator />
 

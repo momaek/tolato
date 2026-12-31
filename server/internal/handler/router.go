@@ -35,6 +35,8 @@ type Deps struct {
 	TOTP        *auth.SecondFactor // the second step of every login
 	Sockets     *SocketRegistry    // live browser sockets; SetupRouter fills it in if nil
 	Version     string             // server build version (e.g. "v0.8.10"), "dev" in local builds
+
+	transfers transferLog // chunked file transfers under way, for the audit log
 }
 
 // errAuth is returned for every WebSocket authentication failure. The specific
@@ -42,29 +44,29 @@ type Deps struct {
 var errAuth = errors.New("invalid or expired token")
 
 // AuthenticateToken validates a JWT carried in a WebSocket handshake and
-// returns the live user behind it.
+// returns the live user behind it and when the token expires.
 //
 // The WebSocket handlers can't run through JWTAuth (the token arrives in the
 // first frame, not a header), so this is the equivalent gate: signature, then a
 // database lookup that re-checks the account still exists and is active, and
 // that the session hasn't been ended. Callers register the socket with
 // deps.Sockets, which hangs up when any of that stops being true.
-func (d *Deps) AuthenticateToken(tokenString string) (*model.User, error) {
+func (d *Deps) AuthenticateToken(tokenString string) (*model.User, time.Time, error) {
 	claims, err := middleware.ParseTokenString(tokenString)
 	if err != nil {
-		return nil, errAuth
+		return nil, time.Time{}, errAuth
 	}
-	if claims.UserID == "" {
-		return nil, errAuth
+	if claims.UserID == "" || claims.ExpiresAt == nil {
+		return nil, time.Time{}, errAuth
 	}
 	user, err := store.GetUserByID(claims.UserID)
 	if err != nil {
-		return nil, errAuth
+		return nil, time.Time{}, errAuth
 	}
 	if user.Status != model.UserStatusActive || !claims.ValidFor(user) {
-		return nil, errAuth
+		return nil, time.Time{}, errAuth
 	}
-	return user, nil
+	return user, claims.ExpiresAt.Time, nil
 }
 
 // Request body limits. Bodies are decoded in memory, so none may be unbounded.
@@ -157,7 +159,9 @@ func SetupRouter(deps *Deps) *gin.Engine {
 
 	// Session / self-service
 	protected.GET("/auth/me", CurrentUser(deps))
-	protected.PUT("/auth/password", ChangeOwnPassword(deps))
+	// Per user rather than per address: a stolen session could otherwise be used
+	// to guess the password from any number of them.
+	protected.PUT("/auth/password", middleware.RateLimitBy(5, time.Minute, middleware.CurrentUserID), ChangeOwnPassword(deps))
 	protected.POST("/auth/cli/authorize", CLIAuthorize(deps))
 	protected.GET("/auth/totp", TOTPStatus(deps))
 	protected.POST("/auth/totp/rebind", codeLimit, RebindTOTP(deps))

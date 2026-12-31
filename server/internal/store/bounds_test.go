@@ -242,3 +242,73 @@ func TestCredentialsAreNotIssuedUnaudited(t *testing.T) {
 		}
 	}
 }
+
+// The same goes for changing what somebody may do, and for removing a node.
+func TestAdminChangesAreNotMadeUnaudited(t *testing.T) {
+	if err := InitDB(testSchema(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.User{ID: "u", Username: "u", Role: model.RoleMember, Status: model.UserStatusActive},
+		&model.Node{ID: "n", Name: "n", AgentSecret: "s"},
+		&model.UserGroup{ID: "ug", Name: "ug"}, &model.UserGroupMember{UserGroupID: "ug", UserID: "u"},
+		&model.NodeGroup{ID: "ng", Name: "ng"}, &model.NodeGroupMember{NodeGroupID: "ng", NodeID: "n"},
+		&model.Grant{ID: "g", SubjectType: model.SubjectUserGroup, SubjectID: "ug", ObjectType: model.ObjectNodeGroup, ObjectID: "ng", Level: model.LevelViewer},
+	} {
+		if err := DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() string {
+		t.Helper()
+		var out strings.Builder
+		for _, q := range []string{
+			"SELECT id || role || session_epoch FROM users", "SELECT id FROM nodes", "SELECT id || level FROM grants",
+			"SELECT id || name FROM user_groups", "SELECT user_group_id || user_id FROM user_group_members",
+			"SELECT id || name FROM node_groups", "SELECT node_group_id || node_id FROM node_group_members",
+		} {
+			var rows []string
+			if err := DB.Raw(q).Scan(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&out, rows)
+		}
+		return out.String()
+	}
+	before := state()
+	if err := DB.Exec("ALTER TABLE audit_logs ADD CONSTRAINT no_rows CHECK (command = '')").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	raised := func(id, objectID string) *model.Grant {
+		return &model.Grant{ID: id, SubjectType: model.SubjectUserGroup, SubjectID: "ug", ObjectType: model.ObjectNodeGroup, ObjectID: objectID, Level: model.LevelManager}
+	}
+	rename, nobody := map[string]any{"name": "renamed"}, &[]string{}
+	for name, change := range map[string]func(*model.AuditLog) error{
+		"role": func(a *model.AuditLog) error {
+			return UpdateUserAsAdmin("u", map[string]any{"role": model.RoleAdmin}, a)
+		},
+		"grants": func(a *model.AuditLog) error {
+			return UpsertGrants([]*model.Grant{raised("g2", "other"), raised("g3", "ng")}, a)
+		},
+		"grant deletion": func(a *model.AuditLog) error { return DeleteGrant("g", a) },
+		"new user group": func(a *model.AuditLog) error {
+			return CreateUserGroup(&model.UserGroup{ID: "x", Name: "x"}, []string{"u"}, a)
+		},
+		"user group":        func(a *model.AuditLog) error { return UpdateUserGroup("ug", rename, nobody, a) },
+		"user group delete": func(a *model.AuditLog) error { return DeleteUserGroup("ug", a) },
+		"new node group": func(a *model.AuditLog) error {
+			return CreateNodeGroup(&model.NodeGroup{ID: "x", Name: "x"}, []string{"n"}, a)
+		},
+		"node group":        func(a *model.AuditLog) error { return UpdateNodeGroup("ng", rename, nobody, a) },
+		"node group delete": func(a *model.AuditLog) error { return DeleteNodeGroup("ng", a) },
+		"node deletion":     func(a *model.AuditLog) error { return DeleteNode("n", a) },
+	} {
+		if err := change(&model.AuditLog{}); err == nil {
+			t.Errorf("%s: went through unaudited", name)
+		}
+		if after := state(); after != before {
+			t.Errorf("%s: left something behind:\n%s\nbefore:\n%s", name, after, before)
+		}
+	}
+}

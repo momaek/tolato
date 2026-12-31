@@ -476,9 +476,11 @@ func (te *ToolExecutor) executeCommand(ctx context.Context, nodeID, command stri
 	result, err := te.nodeManager.ExecuteCommand(ctx, nodeID, command, timeout)
 	if err != nil {
 		// Log failed execution
-		store.CreateAuditLog(&model.AuditLog{
+		_ = store.CreateAuditLog(&model.AuditLog{
 			NodeID:   nodeID,
 			NodeName: nodeName,
+			UserID:   te.subject.UserID,
+			Actor:    te.subject.Username,
 			Command:  command,
 			Source:   "webui",
 			SourceIP: te.sourceIP,
@@ -492,10 +494,13 @@ func (te *ToolExecutor) executeCommand(ctx context.Context, nodeID, command stri
 	stdout := model.ClipOutput(truncateOutput(result.Stdout, te.truncateLines), maxToolOutputBytes)
 	stderr := model.ClipOutput(truncateOutput(result.Stderr, te.truncateLines), maxToolOutputBytes)
 
-	// Write audit log
-	store.CreateAuditLog(&model.AuditLog{
+	// Write audit log. The command has run either way, so a failure is only
+	// logged, which CreateAuditLog does.
+	_ = store.CreateAuditLog(&model.AuditLog{
 		NodeID:     nodeID,
 		NodeName:   nodeName,
+		UserID:     te.subject.UserID,
+		Actor:      te.subject.Username,
 		Command:    command,
 		ExitCode:   &result.ExitCode,
 		Stdout:     &stdout,
@@ -517,6 +522,16 @@ func (te *ToolExecutor) executeCommand(ctx context.Context, nodeID, command stri
 func (te *ToolExecutor) executeUpdateAgent(ctx context.Context, nodeID string) *model.ToolResultItem {
 	if nodeID == "" {
 		return &model.ToolResultItem{Data: map[string]any{"error": "node_id is required"}}
+	}
+
+	n, err := store.GetNodeByID(nodeID)
+	if err != nil {
+		return errNoSuchNode(nodeID)
+	}
+	entry := &model.AuditLog{UserID: te.subject.UserID, Actor: te.subject.Username, Source: "webui", SourceIP: te.sourceIP}
+	entry.DescribeAgentUpdate(n)
+	if err := store.CreateAuditLog(entry); err != nil {
+		return &model.ToolResultItem{Data: map[string]any{"error": "agent update refused: it could not be written to the audit log"}}
 	}
 
 	result, err := te.nodeManager.UpdateAgent(ctx, nodeID)

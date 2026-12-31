@@ -177,6 +177,18 @@ func ResetTOTP(userID string, audit *model.AuditLog) error {
 	})
 }
 
+// ChangePassword stores a new password and ends every session that was opened
+// with the old one. The audit entry commits with it or not at all.
+func ChangePassword(tx *gorm.DB, u *model.User, hash string, audit *model.AuditLog) error {
+	if err := tx.Model(&model.User{}).Where("id = ?", u.ID).Update("password_hash", hash).Error; err != nil {
+		return err
+	}
+	if err := EndSessions(tx, u); err != nil {
+		return err
+	}
+	return createAuditLog(tx, audit)
+}
+
 // ConvertToOIDC hands a local account over to single sign-on. The local password
 // stops being a way in, and logins begun with it can't be finished. The
 // authenticator and recovery codes stay: linking an account must not weaken it.
@@ -203,18 +215,19 @@ func deleteTOTP(tx *gorm.DB, userID string) error {
 	return nil
 }
 
-// ActiveSessionEpochs returns the current session epoch of each of the given
-// users who exists and is active.
-func ActiveSessionEpochs(userIDs []string) (map[string]int64, error) {
+// ActiveUsers returns those of the given users who exist and are active, with
+// what decides whether a session of theirs still stands: id, role, status and
+// session epoch.
+func ActiveUsers(userIDs []string) (map[string]*model.User, error) {
 	var users []model.User
-	err := DB.Select("id", "session_epoch").
+	err := DB.Select("id", "role", "status", "session_epoch").
 		Where("id IN ? AND status = ?", userIDs, model.UserStatusActive).Find(&users).Error
 	if err != nil {
 		return nil, err
 	}
-	epochs := make(map[string]int64, len(users))
-	for _, u := range users {
-		epochs[u.ID] = u.SessionEpoch
+	byID := make(map[string]*model.User, len(users))
+	for i := range users {
+		byID[users[i].ID] = &users[i]
 	}
-	return epochs, nil
+	return byID, nil
 }

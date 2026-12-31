@@ -203,6 +203,8 @@ func secondFactorError(c *gin.Context, err error) {
 		middleware.TooManyRequests(c, "totp_locked", err.Error(), locked.RetryAfter)
 	case errors.Is(err, auth.ErrInvalidCode):
 		c.JSON(http.StatusBadRequest, model.ErrorResponse{Error: "invalid_code", Message: err.Error()})
+	case errors.Is(err, auth.ErrCodeRequired):
+		c.JSON(http.StatusBadRequest, model.ErrorResponse{Error: "totp_required", Message: err.Error()})
 	case errors.Is(err, auth.ErrChallengeInvalid):
 		c.JSON(http.StatusBadRequest, model.ErrorResponse{Error: "challenge_invalid", Message: auth.ErrChallengeInvalid.Error()})
 	case errors.Is(err, auth.ErrWrongPassword):

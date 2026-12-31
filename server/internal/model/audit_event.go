@@ -24,6 +24,11 @@ const (
 	AuditUsername = "username"
 )
 
+// AuditSanitized is the one metadata key the server also adds to rows about a
+// node, so API callers may not use it. It lists the fields in which bytes that
+// the database can't store were replaced: NUL by U+2400, invalid UTF-8 by U+FFFD.
+const AuditSanitized = "audit_sanitized"
+
 // Values of AuditEvent.
 const (
 	EventLogin                    = "login"
@@ -33,6 +38,23 @@ const (
 	EventAPIKeyCreated            = "api_key_created"
 	EventRegistrationTokenCreated = "registration_token_created"
 	EventNodeSecretCreated        = "node_secret_created"
+	EventPasswordChanged          = "password_changed" // by the user, for themselves
+	EventRoleChanged              = "role_changed"
+	EventGrantSaved               = "grant_saved" // created, or its level changed
+	EventGrantDeleted             = "grant_deleted"
+	EventUserGroupCreated         = "user_group_created"
+	EventUserGroupUpdated         = "user_group_updated"
+	EventUserGroupDeleted         = "user_group_deleted"
+	EventNodeGroupCreated         = "node_group_created"
+	EventNodeGroupUpdated         = "node_group_updated"
+	EventNodeGroupDeleted         = "node_group_deleted"
+)
+
+// Values of AuditEvent on rows that do name their node. They show up in the
+// node's history, where the command says it all, and need no translation.
+const (
+	EventNodeDeleted          = "node_deleted"
+	EventAgentUpdateRequested = "agent_update_requested"
 )
 
 // Values of AuditMethod.
@@ -50,6 +72,26 @@ const (
 	ResultFirstFactor = "first_factor" // right so far; the second step is still due
 	ResultFailure     = "failure"
 )
+
+// Describe says what happened in an entry that so far says who did it and from
+// where. Fields without a value are left out.
+func (l *AuditLog) Describe(event, command string, fields map[string]string) {
+	l.Command = command
+	l.Metadata = map[string]string{AuditEvent: event}
+	for k, v := range fields {
+		if v != "" {
+			l.Metadata[k] = v
+		}
+	}
+}
+
+// DescribeAgentUpdate makes l the record of asking n's agent to update itself.
+// It is written before the agent is told, because a successful update ends the
+// agent's connection and an unrecorded one must not happen.
+func (l *AuditLog) DescribeAgentUpdate(n *Node) {
+	l.NodeID, l.NodeName = n.ID, n.Name
+	l.Describe(EventAgentUpdateRequested, "[agent update requested] from version "+AuditText(n.AgentVersion), nil)
+}
 
 // maxAuditText is how much of a name an audit row keeps, in characters.
 const maxAuditText = 128

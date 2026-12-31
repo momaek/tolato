@@ -2,8 +2,14 @@ package handler
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -62,6 +68,11 @@ func ExternalFileOp(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
+		if err := validateFileRange(&req); err != nil {
+			badRequest(c, err.Error())
+			return
+		}
+
 		n, err := store.GetNodeByID(nodeID)
 		if err != nil {
 			notFound(c, "node not found")
@@ -73,17 +84,27 @@ func ExternalFileOp(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		// A transfer is many requests, one per chunk. Auditing only the first
-		// (offset 0) keeps it to one row per file instead of hundreds, and
-		// stat, which `tolato cp` sends around every transfer, only reads
-		// metadata. A commit names the digest: the agent's own once the file
-		// is in place, otherwise the one the caller expected.
-		audit := func(errMsg, digest string) {
-			if req.Op == "stat" || (req.Op == "read" || req.Op == "write") && req.Offset != 0 {
-				return
+		// A transfer is many requests, one per chunk, and should be one row, not
+		// hundreds. So a chunk goes unrecorded only if it picks up exactly where
+		// one that was recorded, or itself picked up from one, has left off. Any
+		// other is recorded, whatever its offset. stat, which `tolato cp` sends
+		// around every transfer, only reads metadata.
+		transfer := fileTransfer{apiKeyID: apiKeyID, sourceIP: middleware.SourceIP(c), nodeID: nodeID, op: req.Op, path: req.Path}
+		continues := deps.transfers.resume(transfer, req.Offset, time.Now())
+
+		// audit reports whether the op may be answered: not if it had to be
+		// recorded and couldn't be. A commit names the digest: the agent's own
+		// once the file is in place, otherwise the one the caller expected.
+		audit := func(errMsg, digest string) bool {
+			if req.Op == "stat" || continues && errMsg == "" {
+				return true
 			}
 			command := fmt.Sprintf("file:%s %s", req.Op, req.Path)
+			if req.Offset != 0 {
+				command += fmt.Sprintf(" offset=%d", req.Offset)
+			}
 			if req.Op == "commit" {
+				command += " from=" + req.From
 				if digest == "" {
 					digest = req.SHA256
 				}
@@ -104,32 +125,143 @@ func ExternalFileOp(deps *Deps) gin.HandlerFunc {
 			if errMsg != "" {
 				entry.Stderr = &errMsg
 			}
-			_ = store.CreateAuditLog(entry)
+			if err := store.CreateAuditLog(entry); err != nil {
+				internalError(c, "failed to write the audit log")
+				return false
+			}
+			return true
 		}
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 		defer cancel()
 		reply, err := ac.Request(ctx, model.AgentTypeFileOp, req, 30*time.Second)
 		if err != nil {
-			audit(err.Error(), "")
-			c.JSON(http.StatusBadGateway, model.ErrorResponse{Error: "agent_error", Message: err.Error()})
+			if audit(err.Error(), "") {
+				c.JSON(http.StatusBadGateway, model.ErrorResponse{Error: "agent_error", Message: err.Error()})
+			}
 			return
 		}
 
 		var res model.AgentFileResultPayload
 		if err := reply.Decode(&res); err != nil {
-			audit(err.Error(), "")
-			c.JSON(http.StatusBadGateway, model.ErrorResponse{Error: "agent_error", Message: "malformed agent reply"})
+			if audit(err.Error(), "") {
+				c.JSON(http.StatusBadGateway, model.ErrorResponse{Error: "agent_error", Message: "malformed agent reply"})
+			}
 			return
 		}
-		placed := ""
+		placed, errMsg := "", res.Error
 		if res.OK {
 			placed = res.SHA256
+		} else if errMsg == "" {
+			errMsg = "the agent reported a failure"
 		}
-		audit(res.Error, placed)
+		if !audit(errMsg, placed) {
+			return
+		}
+		if res.OK {
+			deps.transfers.advance(transfer, req.Offset, chunkSize(&req, &res), time.Now())
+		}
 
 		// A failed op (missing file, permission denied) is still a successful
 		// round trip; the caller reads OK/Error the same way the browser does.
 		c.JSON(http.StatusOK, res)
 	}
+}
+
+// validateFileRange refuses offsets and lengths that make no sense. Agents take
+// a negative offset for the start of the file, but don't truncate it as they do
+// for a write at 0.
+func validateFileRange(req *model.AgentFileOpPayload) error {
+	switch {
+	case req.Offset < 0:
+		return errors.New("offset must not be negative")
+	case req.Length < 0:
+		return errors.New("length must not be negative")
+	case req.Offset > math.MaxInt64-req.Length:
+		return errors.New("offset and length are out of range")
+	}
+	return nil
+}
+
+// chunkSize returns how many bytes of the file a successful read or write went
+// through, 0 for other ops.
+func chunkSize(req *model.AgentFileOpPayload, res *model.AgentFileResultPayload) int64 {
+	switch req.Op {
+	case "read":
+		return decodedLen(res.Data)
+	case "write":
+		return decodedLen(req.Data)
+	}
+	return 0
+}
+
+// decodedLen returns how many bytes b64 stands for, 0 if it is malformed. It
+// decodes to find out: base64 may contain line breaks, so its length only gives
+// an upper bound, which a caller could inflate.
+func decodedLen(b64 string) int64 {
+	n, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(b64)))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+const (
+	// A chunk that comes later than this after the one before starts a new
+	// transfer, as far as the audit log is concerned.
+	transferIdle = 5 * time.Minute
+	// maxTransfers bounds the memory for transfers under way. Beyond it chunks
+	// are simply all recorded.
+	maxTransfers = 4096
+)
+
+// fileTransfer identifies a file being read or written in chunks.
+type fileTransfer struct {
+	apiKeyID, sourceIP, nodeID, op, path string
+}
+
+// transferLog remembers where recorded transfers have got to, per process.
+type transferLog struct {
+	mu   sync.Mutex
+	next map[fileTransfer]transferPosition
+}
+
+type transferPosition struct {
+	offset  int64
+	expires time.Time
+}
+
+// resume reports whether a chunk at offset is the next one of a recorded
+// transfer. It takes the position away with it: of two such chunks sent at once
+// only one is, and if the chunk fails the transfer is over.
+func (l *transferLog) resume(t fileTransfer, offset int64, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p, ok := l.next[t]
+	delete(l.next, t)
+	return ok && offset > 0 && p.offset == offset && now.Before(p.expires)
+}
+
+// advance notes that the chunk of size bytes at offset has been dealt with, and
+// is either recorded or part of a recorded transfer.
+func (l *transferLog) advance(t fileTransfer, offset, size int64, now time.Time) {
+	if size <= 0 || offset > math.MaxInt64-size {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.next) >= maxTransfers {
+		for k, p := range l.next {
+			if !now.Before(p.expires) {
+				delete(l.next, k)
+			}
+		}
+		if len(l.next) >= maxTransfers {
+			return
+		}
+	}
+	if l.next == nil {
+		l.next = map[fileTransfer]transferPosition{}
+	}
+	l.next[t] = transferPosition{offset: offset + size, expires: now.Add(transferIdle)}
 }

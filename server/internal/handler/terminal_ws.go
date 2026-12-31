@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -64,12 +65,13 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			writeTermError(conn, "invalid auth message")
 			return
 		}
-		user, err := deps.AuthenticateToken(authMsg.Payload.Token)
+		user, expiresAt, err := deps.AuthenticateToken(authMsg.Payload.Token)
 		if err != nil {
 			writeTermError(conn, "invalid or expired token")
 			return
 		}
-		defer deps.Sockets.Track(user, conn)()
+		sock := deps.Sockets.Track(user, expiresAt, conn)
+		defer sock.untrack()
 		username := user.Username
 		conn.SetReadLimit(wsClientReadLimit)
 		_ = conn.SetReadDeadline(time.Time{})
@@ -96,7 +98,13 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 
 		// A terminal is unrestricted shell access, so it needs operator on this
 		// specific node. Checked before the PTY is opened, and phrased as "not
-		// found" so the socket can't be used to probe which nodes exist.
+		// found" so the socket can't be used to probe which nodes exist. From here
+		// on the socket also closes when that level is lost.
+		sock.requireNode(nodeID, model.LevelOperator)
+		if user, err = sock.user(); err != nil { // it may have waited a while
+			writeTermError(conn, "invalid or expired token")
+			return
+		}
 		allowed, err := authz.Can(authz.SubjectOf(user), nodeID, model.LevelOperator)
 		if err != nil {
 			writeTermError(conn, "failed to check permissions")
@@ -147,11 +155,10 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 		}
 		defer ptyStream.Close()
 
-		_ = writeTerm(conn, model.WSTermTypeReady, model.WSTermReadyPayload{SessionID: ptyStream.ID})
-
-		// Audit: session opened (best-effort). Recorded up front so a session
-		// that is killed before clean teardown still leaves a trace.
-		_ = store.CreateAuditLog(&model.AuditLog{
+		// Audit: session opened. Recorded before anything can be typed, so that a
+		// session killed before clean teardown still leaves a trace, and one that
+		// can't be recorded doesn't take place.
+		if err := store.CreateAuditLog(&model.AuditLog{
 			NodeID:   nodeID,
 			NodeName: nodeName,
 			UserID:   user.ID,
@@ -159,11 +166,16 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 			Command:  "[terminal session opened]",
 			Source:   "terminal",
 			SourceIP: sourceIP,
-		})
+		}); err != nil {
+			_ = ptyStream.Send(model.AgentTypePTYClose, model.AgentPTYClosePayload{})
+			writeTermError(conn, "failed to write the audit log")
+			return
+		}
+
+		_ = writeTerm(conn, model.WSTermTypeReady, model.WSTermReadyPayload{SessionID: ptyStream.ID})
 
 		startedAt := time.Now()
-		var exitCode int
-		var exitSeen bool
+		var exit atomic.Pointer[model.AgentPTYExitPayload] // set once the shell is gone
 
 		// Serialize browser writes under this sync.Mutex — many goroutines may
 		// want to push frames to the browser (PTY output + file_op replies).
@@ -190,8 +202,7 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 				case model.AgentTypePTYExit:
 					var ex model.AgentPTYExitPayload
 					_ = frame.Decode(&ex)
-					exitCode = ex.ExitCode
-					exitSeen = true
+					exit.Store(&ex)
 					_ = writeToBrowser(model.WSTermTypeExit, model.WSTermExitPayload{ExitCode: ex.ExitCode, Error: ex.Error})
 					return
 				}
@@ -245,20 +256,22 @@ func TerminalWSHandler(deps *Deps) gin.HandlerFunc {
 		}
 
 		// Tell agent to tear down PTY if the browser left first.
-		if !exitSeen {
+		exitCode := 0
+		if ex := exit.Load(); ex != nil {
+			exitCode = ex.ExitCode
+		} else {
 			_ = ptyStream.Send(model.AgentTypePTYClose, model.AgentPTYClosePayload{})
 		}
 
-		// Audit log (best-effort).
+		// The session is over either way; CreateAuditLog logs a failure.
 		dur := int64(time.Since(startedAt).Seconds())
-		ec := exitCode
 		_ = store.CreateAuditLog(&model.AuditLog{
 			NodeID:     nodeID,
 			NodeName:   nodeName,
 			UserID:     user.ID,
 			Actor:      username,
 			Command:    "[terminal session closed]",
-			ExitCode:   &ec,
+			ExitCode:   &exitCode,
 			DurationMS: func() *int64 { v := dur * 1000; return &v }(),
 			Source:     "terminal",
 			SourceIP:   sourceIP,
@@ -273,8 +286,9 @@ func handleFileOp(ac *node.AgentConn, p *model.WSTermFileOpPayload, writeToBrows
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Audit every file op (best-effort). The op + path are the security-
-	// relevant fields; errMsg is empty on success.
+	// Audit every file op. The op + path are the security-relevant fields;
+	// errMsg is empty on success. By now the op has been carried out, so all
+	// there is to do about a failed write is what CreateAuditLog does: log it.
 	auditOp := func(errMsg string) {
 		entry := &model.AuditLog{
 			NodeID:   nodeID,
@@ -291,14 +305,19 @@ func handleFileOp(ac *node.AgentConn, p *model.WSTermFileOpPayload, writeToBrows
 		_ = store.CreateAuditLog(entry)
 	}
 
-	reply, err := ac.Request(ctx, model.AgentTypeFileOp, model.AgentFileOpPayload{
+	req := model.AgentFileOpPayload{
 		Op:     p.Op,
 		Path:   p.Path,
 		Data:   p.Data,
 		Mode:   p.Mode,
 		Offset: p.Offset,
 		Length: p.Length,
-	}, 30*time.Second)
+	}
+	err := validateFileRange(&req)
+	var reply *node.AgentFrame
+	if err == nil {
+		reply, err = ac.Request(ctx, model.AgentTypeFileOp, req, 30*time.Second)
+	}
 	if err != nil {
 		auditOp(err.Error())
 		_ = writeToBrowser(model.WSTermTypeFileResult, model.WSTermFileResultPayload{

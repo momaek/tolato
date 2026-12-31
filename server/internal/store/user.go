@@ -1,6 +1,9 @@
 package store
 
 import (
+	"fmt"
+	"maps"
+
 	"github.com/momaek/tolato/server/internal/model"
 	"gorm.io/gorm"
 )
@@ -57,6 +60,35 @@ func ListUsers() ([]model.User, error) {
 // UpdateUser applies a partial update.
 func UpdateUser(id string, updates map[string]any) error {
 	return DB.Model(&model.User{}).Where("id = ?", id).Updates(updates).Error
+}
+
+// UpdateUserAsAdmin applies an admin's edit of a user. If that changes the role,
+// the user's sessions end, because each was opened with the old one, and the
+// change commits together with the audit entry or not at all. audit says who
+// asked and from where.
+func UpdateUserAsAdmin(id string, updates map[string]any, audit *model.AuditLog) error {
+	return WithUserLocked(id, func(tx *gorm.DB, u *model.User) error {
+		role, _ := updates["role"].(string)
+		roleChanged := role != "" && role != u.Role
+		if roleChanged {
+			updates = maps.Clone(updates)
+			updates["session_epoch"] = gorm.Expr("session_epoch + 1")
+		}
+		if err := tx.Model(&model.User{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+			return err
+		}
+		if !roleChanged {
+			return nil
+		}
+		name := model.AuditText(u.Username)
+		audit.Describe(model.EventRoleChanged, fmt.Sprintf("[role changed] user %q: %s to %s", name, u.Role, role), map[string]string{
+			model.AuditUsername: name,
+			"user_id":           u.ID,
+			"old_role":          u.Role,
+			"new_role":          role,
+		})
+		return createAuditLog(tx, audit)
+	})
 }
 
 // DeleteUserCascade removes a user together with the resources that only make

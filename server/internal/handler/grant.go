@@ -100,10 +100,11 @@ func CreateGrant(deps *Deps) gin.HandlerFunc {
 				CreatedBy:   author,
 			})
 		}
-		if err := store.UpsertGrants(grants); err != nil {
+		if err := store.UpsertGrants(grants, auditBy(c, "webui")); err != nil {
 			internalError(c, "failed to save grant")
 			return
 		}
+		deps.Sockets.Sweep() // an existing grant may have been lowered
 		c.JSON(http.StatusCreated, gin.H{"items": grants})
 	}
 }
@@ -153,10 +154,11 @@ func grantObjectIDs(req *model.CreateGrantRequest) ([]string, error) {
 // DeleteGrant handles DELETE /api/grants/:id (admin only).
 func DeleteGrant(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if err := store.DeleteGrant(c.Param("id")); err != nil {
+		if err := store.DeleteGrant(c.Param("id"), auditBy(c, "webui")); err != nil {
 			internalError(c, "failed to delete grant")
 			return
 		}
+		deps.Sockets.Sweep()
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}
 }
