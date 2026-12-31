@@ -155,7 +155,7 @@ Conflicting metric types/HELP or flattened histogram/summary names across nodes 
 
 ## Building and verification
 
-The agent now requires Go 1.25 or later. Linux release binaries remain static (`CGO_ENABLED=0`). Upstream macOS collectors require CGO and system frameworks, so macOS releases build with `CGO_ENABLED=1` on macOS runners for both amd64 and arm64. The upstream package is pinned in `agent/go.mod`; update the pin, the embedded version constant, and this document together, then rerun compatibility tests.
+The agent now requires Go 1.27.5 or later. Linux release binaries remain static (`CGO_ENABLED=0`). Upstream macOS collectors require CGO and system frameworks, so macOS releases build with `CGO_ENABLED=1` on macOS runners for both amd64 and arm64. The upstream package is pinned in `agent/go.mod`; update the pin, the embedded version constant, and this document together, then rerun compatibility tests.
 
 ```sh
 (cd agent && go test -race ./...)
