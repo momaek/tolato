@@ -154,7 +154,7 @@ Codes depend on the time, so keep the server's clock in sync (NTP).
 
 ### Prerequisites
 
-- Go 1.23+
+- Go 1.27.5+
 - Node.js 20+ and pnpm
 - Docker (for Postgres) or an existing Postgres instance
 
