@@ -103,8 +103,7 @@ func TestReconnectsWhenServerGoesSilent(t *testing.T) {
 	})
 
 	c := newTestClient(t, wsURL)
-	go c.Run()
-	defer c.Stop()
+	runClient(t, c)
 
 	select {
 	case <-firstClosed:
@@ -148,8 +147,7 @@ func TestWriteTimeoutDropsConnection(t *testing.T) {
 	})
 
 	c := newTestClient(t, wsURL)
-	go c.Run()
-	defer c.Stop()
+	runClient(t, c)
 
 	waitRegistered(t, registered, 1, 3*time.Second)
 
