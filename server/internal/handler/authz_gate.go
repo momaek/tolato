@@ -12,8 +12,9 @@ import (
 // the key's owner, so a key never reaches further than the person who made it.
 func subjectOf(c *gin.Context) authz.Subject {
 	return authz.Subject{
-		UserID:  middleware.CurrentUserID(c),
-		IsAdmin: middleware.IsAdmin(c),
+		UserID:   middleware.CurrentUserID(c),
+		IsAdmin:  middleware.IsAdmin(c),
+		Username: middleware.CurrentUsername(c),
 	}
 }
 

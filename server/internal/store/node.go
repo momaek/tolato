@@ -206,9 +206,14 @@ func UpdateNode(id string, updates map[string]any) error {
 
 // DeleteNode deletes a node by ID, along with its group memberships and the
 // grants naming it. Leaving those behind would let a recycled node id inherit
-// the permissions of the machine that previously held it.
-func DeleteNode(id string) error {
+// the permissions of the machine that previously held it. The audit entry, for
+// which audit says who asked and from where, commits with that or not at all.
+func DeleteNode(id string, audit *model.AuditLog) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
+		var n model.Node
+		if err := tx.First(&n, "id = ?", id).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("node_id = ?", id).Delete(&model.NodeGroupMember{}).Error; err != nil {
 			return err
 		}
@@ -216,7 +221,12 @@ func DeleteNode(id string) error {
 			Delete(&model.Grant{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", id).Delete(&model.Node{}).Error
+		if err := tx.Where("id = ?", id).Delete(&model.Node{}).Error; err != nil {
+			return err
+		}
+		audit.NodeID, audit.NodeName = n.ID, n.Name
+		audit.Describe(model.EventNodeDeleted, fmt.Sprintf("[node deleted] %q", model.AuditText(n.Name)), nil)
+		return createAuditLog(tx, audit)
 	})
 }
 

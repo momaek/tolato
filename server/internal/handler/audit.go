@@ -175,6 +175,9 @@ func validateMetadata(m map[string]string) error {
 		if err := validateMetadataKey(k); err != nil {
 			return err
 		}
+		if k == model.AuditSanitized {
+			return fmt.Errorf("metadata key %q is reserved", k)
+		}
 		if len(v) > maxMetadataValueLen {
 			return fmt.Errorf("metadata value for %q is %d bytes, at most %d are allowed", k, len(v), maxMetadataValueLen)
 		}

@@ -133,8 +133,10 @@ export async function getCurrentUser(): Promise<UserItem> {
   return res.data
 }
 
-export async function changeOwnPassword(data: ChangePasswordRequest): Promise<void> {
-  await api.put('/auth/password', data)
+/** Ends every session of the user, this one included, and returns a new one. */
+export async function changeOwnPassword(data: ChangePasswordRequest): Promise<LoginResponse> {
+  const res = await api.put<LoginResponse>('/auth/password', data)
+  return res.data
 }
 
 // --- Single sign-on ---

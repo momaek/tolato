@@ -183,6 +183,9 @@ func OIDCCallback(deps *Deps) gin.HandlerFunc {
 			log.Printf("[oidc] group sync failed for %s: %v", user.Username, err)
 		} else if len(added) > 0 || len(removed) > 0 {
 			log.Printf("[oidc] group sync for %s: +%d -%d", user.Username, len(added), len(removed))
+			if len(removed) > 0 {
+				deps.Sockets.Sweep()
+			}
 		}
 
 		handoff, err := deps.TOTP.BeginSSO(user)

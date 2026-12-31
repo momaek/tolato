@@ -93,3 +93,22 @@ func TestClientNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestRateLimitByUser(t *testing.T) {
+	r := gin.New()
+	user := func(c *gin.Context) string { return c.GetHeader("X-User") }
+	r.GET("/", RateLimitBy(2, time.Minute, user), func(c *gin.Context) { c.Status(204) })
+	for i, tc := range []struct {
+		user string
+		code int
+	}{{"a", 204}, {"a", 204}, {"a", 429}, {"b", 204}} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "192.0.2." + strconv.Itoa(i+1) + ":1"
+		req.Header.Set("X-User", tc.user)
+		r.ServeHTTP(w, req)
+		if w.Code != tc.code {
+			t.Errorf("request %d by %s: got %d, want %d", i+1, tc.user, w.Code, tc.code)
+		}
+	}
+}

@@ -18,11 +18,13 @@ import (
 type Subject struct {
 	UserID  string
 	IsAdmin bool
+	// Username is for audit rows only. No decision may rest on it.
+	Username string
 }
 
 // SubjectOf builds a Subject from a user record.
 func SubjectOf(u *model.User) Subject {
-	return Subject{UserID: u.ID, IsAdmin: u.IsAdmin()}
+	return Subject{UserID: u.ID, IsAdmin: u.IsAdmin(), Username: u.Username}
 }
 
 // NodeLevel returns the subject's effective level on one node, folding together

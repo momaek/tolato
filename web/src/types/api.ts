@@ -194,6 +194,8 @@ export interface UpdateUserRequest {
 export interface ChangePasswordRequest {
   current_password: string
   new_password: string
+  /** Authenticator or recovery code; required if the user has an authenticator. */
+  totp_code?: string
 }
 
 // ============================================================================

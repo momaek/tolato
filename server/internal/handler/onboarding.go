@@ -34,10 +34,9 @@ func Onboarding(deps *Deps) gin.HandlerFunc {
 			}
 		}
 
-		llm := deps.Settings.LLM()
 		c.JSON(http.StatusOK, gin.H{
 			"cli_connected":  cliConnected,
-			"llm_configured": llm.APIBaseURL != "" && llm.APIKey != "",
+			"llm_configured": llmConfigured(deps.Settings.LLM()),
 		})
 	}
 }

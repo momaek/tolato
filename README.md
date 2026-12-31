@@ -134,6 +134,8 @@ For a machine that doesn't exist yet, `tolato nodes add --user-data --alias web-
 
 Signing in, with a password or through single sign-on, always takes a second step: a 6-digit code from an authenticator app (any TOTP app), or one of ten single-use recovery codes. A user without an authenticator sets one up at their next login, and there is no option to skip it. This applies to SSO users even if your identity provider asks for a second factor of its own. API keys and node agents are not affected. `tolato auth login` needs no change, because the browser half of it goes through this login.
 
+Changing your own password takes a code too, and signs you out everywhere else.
+
 - **New phone, or codes running out:** Settings → Account → *Change authenticator* / *New recovery codes*. Both ask for the password and a current code; a recovery code will do. SSO users have no password here, so they need a current code from the authenticator itself; if it is gone, an admin has to reset it.
 - **Lost both:** another admin resets it on the **Users** page. That signs the user out everywhere, and they set up a new authenticator at their next login. API keys stay valid; revoke them separately if they may have leaked.
 - **The only admin lost both:** reset it on the server, without a restart:

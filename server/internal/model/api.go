@@ -89,9 +89,13 @@ type LoginResponse struct {
 }
 
 // PUT /api/auth/password — self-service change, proves the current password.
+// Answered with a LoginResponse, because it ends the session it was made in.
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password" binding:"required"`
 	NewPassword     string `json:"new_password" binding:"required"`
+	// TOTPCode is a code from the user's authenticator, or a recovery code.
+	// Required of everyone who has an authenticator.
+	TOTPCode string `json:"totp_code"`
 }
 
 // --- OIDC / single sign-on ---

@@ -44,6 +44,13 @@ func auditSignIn(c *gin.Context, s signIn) {
 	if s.event == "" {
 		s.event = model.EventLogin
 	}
+	if err := store.CreateAuditLog(signInEntry(c, s)); err != nil {
+		log.Printf("[audit] could not record %s %s via %s: %v", s.event, s.result, s.method, err)
+	}
+}
+
+// signInEntry is the audit row for s, whose event must be set.
+func signInEntry(c *gin.Context, s signIn) *model.AuditLog {
 	entry := &model.AuditLog{Source: "webui", SourceIP: middleware.SourceIP(c)}
 	name := model.AuditText(s.username)
 	if s.user != nil {
@@ -62,9 +69,7 @@ func auditSignIn(c *gin.Context, s signIn) {
 		entry.Metadata[model.AuditUsername] = name
 		entry.Command += fmt.Sprintf(", user %q", name)
 	}
-	if err := store.CreateAuditLog(entry); err != nil {
-		log.Printf("[audit] could not record %s %s via %s: %v", s.event, s.result, s.method, err)
-	}
+	return entry
 }
 
 // secondFactorReason names an auth.SecondFactor refusal for the audit log. user
@@ -87,6 +92,8 @@ func secondFactorReason(err error, user *model.User) string {
 		return "wrong_password"
 	case errors.Is(err, auth.ErrNotEnrolled):
 		return "not_enrolled"
+	case errors.Is(err, auth.ErrCodeRequired):
+		return "code_required"
 	default:
 		return "error"
 	}

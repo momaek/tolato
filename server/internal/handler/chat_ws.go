@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"regexp"
 	"strings"
@@ -91,7 +92,7 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 		}
 
 		// Validate JWT token
-		user, err := deps.AuthenticateToken(authMsg.Payload.Token)
+		user, expiresAt, err := deps.AuthenticateToken(authMsg.Payload.Token)
 		if err != nil {
 			log.Printf("[chat_ws] rejected connection: %v", err)
 			_ = conn.WriteJSON(model.WSMessage{
@@ -102,7 +103,8 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		defer deps.Sockets.Track(user, conn)()
+		sock := deps.Sockets.Track(user, expiresAt, conn)
+		defer sock.untrack()
 
 		conn.SetReadLimit(wsClientReadLimit)
 
@@ -174,7 +176,7 @@ func ChatWSHandler(deps *Deps) gin.HandlerFunc {
 		defer cancel()
 
 		// Reader loop: reads messages from frontend
-		chatReadLoop(ctx, session, deps, user, sourceIP, loops, eventCh, &runnersWG)
+		chatReadLoop(ctx, session, deps, sock, sourceIP, loops, eventCh, &runnersWG)
 	}
 }
 
@@ -253,7 +255,7 @@ type chatInbound struct {
 	Payload        json.RawMessage `json:"payload,omitempty"`
 }
 
-func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, user *model.User, sourceIP string, loops *loopRegistry, eventCh chan any, runnersWG *sync.WaitGroup) {
+func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, sock *trackedSocket, sourceIP string, loops *loopRegistry, eventCh chan any, runnersWG *sync.WaitGroup) {
 	conn := session.Conn()
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -265,6 +267,25 @@ func chatReadLoop(ctx context.Context, session *ChatSession, deps *Deps, user *m
 		var msg chatInbound
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			log.Printf("[chat_ws] unmarshal error: %v", err)
+			continue
+		}
+
+		// The socket can have been open for hours. Whatever a message sets off is
+		// done as the user is now, not as they were when it opened.
+		user, err := sock.user()
+		if err != nil {
+			reason := "your session has ended, please sign in again"
+			if !errors.Is(err, errAuth) {
+				log.Printf("[chat_ws] could not recheck user: %v", err)
+				reason = "failed to check permissions, please try again"
+			}
+			select {
+			case eventCh <- agent.ErrorEvent{ConversationID: msg.ConversationID, Message: reason}:
+			case <-ctx.Done():
+			}
+			if errors.Is(err, errAuth) {
+				return
+			}
 			continue
 		}
 
@@ -313,6 +334,17 @@ func handleUserMessage(ctx context.Context, deps *Deps, user *model.User, source
 
 	llmSettings := deps.Settings.LLM()
 	chatSettings := deps.Settings.Chat()
+
+	// Without a base URL the client library falls back to OpenAI's, and the
+	// prompt names every node with its address. Refused here and not when the
+	// socket opens, because the browser would only keep reconnecting.
+	if !llmConfigured(llmSettings) {
+		select {
+		case eventCh <- agent.ErrorEvent{ConversationID: convID, Message: errLLMNotConfigured}:
+		case <-ctx.Done():
+		}
+		return
+	}
 
 	llmCfg := llm.ClientConfig{
 		APIBaseURL:          normalizeLLMBaseURL(llmSettings.APIBaseURL),
@@ -396,6 +428,14 @@ func handleUserMessage(ctx context.Context, deps *Deps, user *model.User, source
 			}
 		}
 	}()
+}
+
+const errLLMNotConfigured = "The AI model is not configured. An administrator has to set the API base URL and API key under Settings first."
+
+// llmConfigured reports whether chat has an LLM of the instance's own to talk to.
+// The URL is judged by what is left of it for the client to use.
+func llmConfigured(s model.LLMSettings) bool {
+	return normalizeLLMBaseURL(s.APIBaseURL) != "" && strings.TrimSpace(s.APIKey) != ""
 }
 
 func handleConfirmResponse(loops *loopRegistry, convID string, evt model.WSConfirmResponseEvent) {

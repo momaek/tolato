@@ -49,9 +49,15 @@ func (l *limiter) allow(client string, now time.Time) (ok bool, retry time.Durat
 // together over all the routes the returned handler is mounted on. The counts
 // are per process.
 func RateLimit(max int, window time.Duration) gin.HandlerFunc {
+	return RateLimitBy(max, window, func(c *gin.Context) string { return clientNetwork(c.ClientIP()) })
+}
+
+// RateLimitBy is RateLimit for clients told apart by key, such as CurrentUserID
+// on a route behind JWTAuth.
+func RateLimitBy(max int, window time.Duration, key func(*gin.Context) string) gin.HandlerFunc {
 	l := &limiter{max: max, window: window}
 	return func(c *gin.Context) {
-		if ok, retry := l.allow(clientNetwork(c.ClientIP()), time.Now()); !ok {
+		if ok, retry := l.allow(key(c), time.Now()); !ok {
 			TooManyRequests(c, "rate_limited", "too many attempts, try again later", retry)
 			return
 		}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -94,9 +95,13 @@ type AgentConn struct {
 
 	writeMu sync.Mutex
 
+	// mu also orders sends on the stream channels against closing them: a
+	// channel is only sent to or closed under mu while it is in streams, and it
+	// leaves streams in the same critical section that closes it.
 	mu              sync.Mutex
 	pending         map[string]chan *AgentFrame // one-shot request id → reply
 	streams         map[string]chan *AgentFrame // long-lived stream id → frames
+	closed          bool                        // run() is over; no new streams
 	handlers        SystemHandlers
 	servicesVersion int
 
@@ -184,14 +189,17 @@ func (s *Stream) Send(msgType string, payload any) error {
 	})
 }
 
-// Close unregisters the stream; the underlying channel is closed.
-func (s *Stream) Close() {
-	s.conn.mu.Lock()
-	if ch, ok := s.conn.streams[s.ID]; ok {
-		delete(s.conn.streams, s.ID)
+// Close unregisters the stream; the underlying channel is closed. Safe to call
+// more than once, and while the connection is going down.
+func (s *Stream) Close() { s.conn.closeStream(s.ID) }
+
+func (ac *AgentConn) closeStream(id string) {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	if ch, ok := ac.streams[id]; ok {
+		delete(ac.streams, id)
 		close(ch)
 	}
-	s.conn.mu.Unlock()
 }
 
 // OpenStream allocates a new stream and sends the `openType` message with its
@@ -202,6 +210,10 @@ func (ac *AgentConn) OpenStream(openType string, payload any) (*Stream, error) {
 	ch := make(chan *AgentFrame, 64)
 
 	ac.mu.Lock()
+	if ac.closed {
+		ac.mu.Unlock()
+		return nil, errors.New("agent disconnected")
+	}
 	ac.streams[id] = ch
 	ac.mu.Unlock()
 
@@ -211,10 +223,7 @@ func (ac *AgentConn) OpenStream(openType string, payload any) (*Stream, error) {
 		"payload": payload,
 	}
 	if err := ac.WriteJSON(msg); err != nil {
-		ac.mu.Lock()
-		delete(ac.streams, id)
-		ac.mu.Unlock()
-		close(ch)
+		ac.closeStream(id)
 		return nil, fmt.Errorf("send %s: %w", openType, err)
 	}
 
@@ -223,18 +232,18 @@ func (ac *AgentConn) OpenStream(openType string, payload any) (*Stream, error) {
 
 // run is the single owner of conn.ReadMessage(). It demultiplexes incoming
 // messages onto pending requests, streams, or system handlers.
+//
+// What it handles comes from a remote host, and nothing above it would recover:
+// a panic here has to cost that one agent its connection, not everyone the
+// server. The agent reconnects.
 func (ac *AgentConn) run() {
-	defer ac.closeOnce.Do(func() {
-		close(ac.done)
-		// Flush any waiters / subscribers.
-		ac.mu.Lock()
-		for id, ch := range ac.streams {
-			close(ch)
-			delete(ac.streams, id)
+	defer ac.shutdown()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[agent_router] node=%s panic in read loop, closing: %v\n%s", ac.NodeID, r, debug.Stack())
+			_ = ac.Conn.Close()
 		}
-		// Pending one-shots will observe ac.done and bail.
-		ac.mu.Unlock()
-	})
+	}()
 
 	_ = ac.Conn.SetReadDeadline(time.Now().Add(agentPongWait))
 	ac.Conn.SetPongHandler(func(string) error {
@@ -268,6 +277,21 @@ func (ac *AgentConn) run() {
 	}
 }
 
+// shutdown wakes everything that waits on this connection. Pending one-shots
+// observe done; streams see their channel close.
+func (ac *AgentConn) shutdown() {
+	ac.closeOnce.Do(func() {
+		close(ac.done)
+		ac.mu.Lock()
+		defer ac.mu.Unlock()
+		ac.closed = true
+		for id, ch := range ac.streams {
+			delete(ac.streams, id)
+			close(ch)
+		}
+	})
+}
+
 // pingLoop sends a WebSocket Ping every agentPingPeriod until run() finishes.
 // A failed Ping means the socket is gone; close it so run() unblocks.
 // WriteControl is safe to call concurrently with WriteJSON and has its own
@@ -289,34 +313,46 @@ func (ac *AgentConn) pingLoop() {
 	}
 }
 
-func (ac *AgentConn) dispatch(msg *AgentFrame) {
-	// ID-keyed messages: prefer stream match, then pending.
-	if msg.ID != "" {
-		ac.mu.Lock()
-		if ch, ok := ac.streams[msg.ID]; ok {
-			ac.mu.Unlock()
-			select {
-			case ch <- msg:
-			default:
-				log.Printf("[agent_router] node=%s stream=%s chan full, dropping frame", ac.NodeID, msg.ID)
-			}
-			return
+// deliver hands msg to the stream or the pending request it answers, and reports
+// whether there was one. It never blocks, which is what allows it to send while
+// holding mu; without mu, the channel could be closed between finding it and
+// sending on it.
+func (ac *AgentConn) deliver(msg *AgentFrame) bool {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	if ch, ok := ac.streams[msg.ID]; ok {
+		select {
+		case ch <- msg:
+		default:
+			log.Printf("[agent_router] node=%s stream=%s chan full, dropping frame", ac.NodeID, msg.ID)
 		}
-		if ch, ok := ac.pending[msg.ID]; ok {
-			delete(ac.pending, msg.ID)
-			ac.mu.Unlock()
-			ch <- msg
-			return
-		}
-		ac.mu.Unlock()
-		// Fallthrough: untagged-by-handler message with an unknown ID — dispatch by type.
+		return true
 	}
+	if ch, ok := ac.pending[msg.ID]; ok {
+		// Removed first, so that a second reply can't fill the buffer of one.
+		delete(ac.pending, msg.ID)
+		ch <- msg
+		return true
+	}
+	return false
+}
+
+func (ac *AgentConn) dispatch(msg *AgentFrame) {
+	// ID-keyed messages: prefer stream match, then pending. One with an unknown
+	// ID is dispatched by type.
+	if msg.ID != "" && ac.deliver(msg) {
+		return
+	}
+
+	ac.mu.Lock()
+	handlers := ac.handlers
+	ac.mu.Unlock()
 
 	// Unsolicited messages: dispatch by type.
 	switch msg.Type {
 	case model.AgentTypeHeartbeat:
-		if ac.handlers.OnHeartbeat != nil {
-			ac.handlers.OnHeartbeat(msg.Payload)
+		if handlers.OnHeartbeat != nil {
+			handlers.OnHeartbeat(msg.Payload)
 		}
 	case "node_metrics":
 		ac.acceptNodeMetrics(msg.Payload)
@@ -327,8 +363,8 @@ func (ac *AgentConn) dispatch(msg *AgentFrame) {
 			ac.SetServicesVersion(reg.ServicesVersion)
 			ac.SetSecretRotationVersion(reg.SecretRotationVersion)
 		}
-		if ac.handlers.OnReRegister != nil {
-			ac.handlers.OnReRegister(msg.Payload)
+		if handlers.OnReRegister != nil {
+			handlers.OnReRegister(msg.Payload)
 		}
 	default:
 		log.Printf("[agent_router] node=%s dropped message type=%s id=%q", ac.NodeID, msg.Type, msg.ID)

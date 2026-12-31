@@ -485,6 +485,16 @@ func TestAdminUserChangesEndSessions(t *testing.T) {
 		s.advance(time.Minute)
 		return s.verify(s.login("bob").ChallengeToken, s.codeAt(secret, 0)).want(t, 200, "").Token
 	}
+	bob = signIn()
+	conn, _ = s.dial(srv, "/ws/chat", bob)
+	s.call("PUT", "/api/users/u-bob", admin, gin.H{"role": "member"}).want(t, 200, "") // which bob has
+	s.call("GET", "/api/auth/me", bob, nil).want(t, 200, "")
+	s.call("PUT", "/api/users/u-bob", admin, gin.H{"role": "admin"}).want(t, 200, "")
+	s.call("GET", "/api/auth/me", bob, nil).want(t, 401, "unauthorized")
+	if !closed(conn) {
+		t.Error("a socket survived the role change")
+	}
+
 	conn, _ = s.dial(srv, "/ws/chat", signIn())
 	s.call("PUT", "/api/users/u-bob", admin, gin.H{"status": "disabled"}).want(t, 200, "")
 	if !closed(conn) {
@@ -507,7 +517,8 @@ func TestTOTP_ChallengesExpireWithTimeAndPassword(t *testing.T) {
 	secret, token, _ := s.enrolled("bob")
 	s.advance(time.Minute)
 	ch = s.login("bob")
-	s.call("PUT", "/api/auth/password", token, gin.H{"current_password": totpPassword, "new_password": "another password"}).want(t, 200, "")
+	s.call("PUT", "/api/auth/password", token, gin.H{"current_password": totpPassword, "new_password": "another password",
+		"totp_code": s.codeAt(secret, 0)}).want(t, 200, "")
 	s.verify(ch.ChallengeToken, s.codeAt(secret, 0)).want(t, 400, "challenge_invalid")
 
 	// Unfinished logins don't pile up.

@@ -48,6 +48,8 @@ var (
 	ErrTooManyCodes = fmt.Errorf("too many wrong codes: %w", ErrChallengeInvalid)
 	// ErrNotEnrolled is returned to a signed-in user with no authenticator.
 	ErrNotEnrolled = errors.New("two-factor authentication is not set up")
+	// ErrCodeRequired is returned when no code came with a request that takes one.
+	ErrCodeRequired = errors.New("enter the current code from your authenticator, or a recovery code")
 	// ErrWrongPassword is returned when re-authentication fails on the password.
 	ErrWrongPassword = errors.New("password is incorrect")
 )
@@ -236,6 +238,44 @@ func (s *SecondFactor) NewRecoveryCodes(userID, password, code string) ([]string
 	return recovery, nil
 }
 
+// ChangePassword replaces the password of a signed-in user of a local account.
+// It takes the current one and, from a user with an authenticator, a code: a
+// stolen session is not enough, nor is one with a password seen over a shoulder.
+// All the user's sessions end, and the user returned may be given a new one. The
+// audit entry commits with the change or not at all.
+func (s *SecondFactor) ChangePassword(userID, current, code, next string, audit *model.AuditLog) (*model.User, error) {
+	before, err := store.GetUserByID(userID)
+	if err != nil {
+		return nil, err
+	}
+	// Both outside the lock, because bcrypt is slow.
+	if !CheckPassword(before.PasswordHash, current) {
+		return nil, ErrWrongPassword
+	}
+	hash, err := HashPassword(next)
+	if err != nil {
+		return nil, err
+	}
+	return s.locked(userID, func(tx *gorm.DB, u *model.User) error {
+		if credentialTag(u) != credentialTag(before) {
+			return ErrWrongPassword
+		}
+		t, err := store.GetUserTOTP(tx, u.ID)
+		if err != nil {
+			return err
+		}
+		if t != nil {
+			if normalizeCode(code) == "" {
+				return ErrCodeRequired
+			}
+			if err := s.check(tx, u, code); err != nil {
+				return err
+			}
+		}
+		return store.ChangePassword(tx, u, hash, audit)
+	})
+}
+
 // reauthenticate checks password and code together, then runs then in the same
 // transaction. A single sign-on account has no password to ask for, so there
 // the code has to come from the authenticator itself.
@@ -318,7 +358,7 @@ func (s *SecondFactor) locked(userID string, fn func(tx *gorm.DB, u *model.User)
 		err := fn(tx, u)
 		var lockedErr *LockedError
 		if errors.Is(err, ErrInvalidCode) || errors.Is(err, ErrChallengeInvalid) || errors.Is(err, ErrWrongPassword) ||
-			errors.Is(err, ErrNotEnrolled) || errors.As(err, &lockedErr) {
+			errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrCodeRequired) || errors.As(err, &lockedErr) {
 			refusal = err
 			return nil
 		}

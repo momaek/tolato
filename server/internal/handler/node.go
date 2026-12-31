@@ -326,16 +326,16 @@ func DeleteNode(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		// Remove connection if online
-		deps.NodeManager.RemoveConn(id)
-
-		if err := store.DeleteNode(id); err != nil {
+		if err := store.DeleteNode(id, auditBy(c, "webui")); err != nil {
 			c.JSON(http.StatusInternalServerError, model.ErrorResponse{
 				Error:   "internal_error",
 				Message: "failed to delete node",
 			})
 			return
 		}
+		// Hang up on the agent only now that it can't come back.
+		deps.NodeManager.RemoveConn(id)
+		deps.Sockets.Sweep()
 
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}
@@ -348,6 +348,18 @@ func UpdateNodeAgent(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		if !requireNodeLevel(c, id, model.LevelManager) {
+			return
+		}
+
+		n, err := store.GetNodeByID(id)
+		if err != nil {
+			notFound(c, "node not found")
+			return
+		}
+		entry := auditBy(c, "webui")
+		entry.DescribeAgentUpdate(n)
+		if err := store.CreateAuditLog(entry); err != nil {
+			internalError(c, "failed to audit the update")
 			return
 		}
 

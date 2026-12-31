@@ -193,7 +193,7 @@ func ExternalExecuteCommand(deps *Deps) gin.HandlerFunc {
 		result, err := deps.NodeManager.ExecuteCommand(ctx, nodeID, req.Command, req.Timeout)
 		if err != nil {
 			// Log failed attempt
-			store.CreateAuditLog(&model.AuditLog{
+			_ = store.CreateAuditLog(&model.AuditLog{
 				NodeID:   nodeID,
 				NodeName: n.Name,
 				UserID:   middleware.CurrentUserID(c),
@@ -235,7 +235,8 @@ func ExternalExecuteCommand(deps *Deps) gin.HandlerFunc {
 		}
 		// The row id lets the caller link straight to its entry on the audit
 		// page (/audit?id=). null if the row could not be written: the command
-		// has run either way, so that is not a reason to fail the call.
+		// has run either way, so that is not a reason to fail the call, and
+		// CreateAuditLog has logged it.
 		var auditID *uint
 		if err := store.CreateAuditLog(entry); err == nil {
 			auditID = &entry.ID

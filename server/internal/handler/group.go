@@ -53,15 +53,9 @@ func CreateUserGroup(deps *Deps) gin.HandlerFunc {
 		}
 
 		g := &model.UserGroup{ID: uuid.New().String(), Name: name, Description: derefTrim(req.Description)}
-		if err := store.CreateUserGroup(g); err != nil {
+		if err := store.CreateUserGroup(g, valueOrEmpty(req.MemberIDs), auditBy(c, "webui")); err != nil {
 			conflictOrInternal(c, err, "a group with that name already exists", "failed to create group")
 			return
-		}
-		if req.MemberIDs != nil {
-			if err := store.SetUserGroupMembers(g.ID, *req.MemberIDs); err != nil {
-				internalError(c, "failed to set members")
-				return
-			}
 		}
 		c.JSON(http.StatusCreated, model.UserGroupItem{
 			ID: g.ID, Name: g.Name, Description: g.Description,
@@ -82,28 +76,22 @@ func UpdateUserGroup(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		if updates := groupUpdates(req); len(updates) > 0 {
-			if err := store.UpdateUserGroup(id, updates); err != nil {
-				conflictOrInternal(c, err, "a group with that name already exists", "failed to update group")
-				return
-			}
+		if err := store.UpdateUserGroup(id, groupUpdates(req), req.MemberIDs, auditBy(c, "webui")); err != nil {
+			conflictOrInternal(c, err, "a group with that name already exists", "failed to update group")
+			return
 		}
-		if req.MemberIDs != nil {
-			if err := store.SetUserGroupMembers(id, *req.MemberIDs); err != nil {
-				internalError(c, "failed to set members")
-				return
-			}
-		}
+		deps.Sockets.Sweep() // whoever or whatever left the group may have lost access
 		c.JSON(http.StatusOK, gin.H{"message": "updated"})
 	}
 }
 
 func DeleteUserGroup(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if err := store.DeleteUserGroup(c.Param("id")); err != nil {
+		if err := store.DeleteUserGroup(c.Param("id"), auditBy(c, "webui")); err != nil {
 			internalError(c, "failed to delete group")
 			return
 		}
+		deps.Sockets.Sweep()
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}
 }
@@ -146,15 +134,9 @@ func CreateNodeGroup(deps *Deps) gin.HandlerFunc {
 		}
 
 		g := &model.NodeGroup{ID: uuid.New().String(), Name: name, Description: derefTrim(req.Description)}
-		if err := store.CreateNodeGroup(g); err != nil {
+		if err := store.CreateNodeGroup(g, valueOrEmpty(req.MemberIDs), auditBy(c, "webui")); err != nil {
 			conflictOrInternal(c, err, "a group with that name already exists", "failed to create group")
 			return
-		}
-		if req.MemberIDs != nil {
-			if err := store.SetNodeGroupMembers(g.ID, *req.MemberIDs); err != nil {
-				internalError(c, "failed to set members")
-				return
-			}
 		}
 		c.JSON(http.StatusCreated, model.NodeGroupItem{
 			ID: g.ID, Name: g.Name, Description: g.Description,
@@ -175,28 +157,22 @@ func UpdateNodeGroup(deps *Deps) gin.HandlerFunc {
 			return
 		}
 
-		if updates := groupUpdates(req); len(updates) > 0 {
-			if err := store.UpdateNodeGroup(id, updates); err != nil {
-				conflictOrInternal(c, err, "a group with that name already exists", "failed to update group")
-				return
-			}
+		if err := store.UpdateNodeGroup(id, groupUpdates(req), req.MemberIDs, auditBy(c, "webui")); err != nil {
+			conflictOrInternal(c, err, "a group with that name already exists", "failed to update group")
+			return
 		}
-		if req.MemberIDs != nil {
-			if err := store.SetNodeGroupMembers(id, *req.MemberIDs); err != nil {
-				internalError(c, "failed to set members")
-				return
-			}
-		}
+		deps.Sockets.Sweep() // whoever or whatever left the group may have lost access
 		c.JSON(http.StatusOK, gin.H{"message": "updated"})
 	}
 }
 
 func DeleteNodeGroup(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if err := store.DeleteNodeGroup(c.Param("id")); err != nil {
+		if err := store.DeleteNodeGroup(c.Param("id"), auditBy(c, "webui")); err != nil {
 			internalError(c, "failed to delete group")
 			return
 		}
+		deps.Sockets.Sweep()
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 	}
 }

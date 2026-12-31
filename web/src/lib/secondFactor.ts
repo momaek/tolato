@@ -8,7 +8,7 @@ export function errorCode(err: unknown): string | undefined {
   return (err as ApiError)?.response?.data?.error
 }
 
-/** Localized text for a refusal from any of the /auth/totp endpoints. */
+/** Localized text for a refusal from any endpoint that asks for a code. */
 export function secondFactorError(err: unknown, code = ''): string {
   const { t } = i18n.global
   const data = (err as ApiError)?.response?.data
@@ -16,6 +16,8 @@ export function secondFactorError(err: unknown, code = ''): string {
   switch (data?.error) {
     case 'invalid_code':
       return isAuthenticatorCode(code) ? t('login.totp.errorCode') : t('login.totp.errorRecovery')
+    case 'totp_required':
+      return t('login.totp.errorRequired')
     case 'challenge_invalid':
       return t('login.totp.errorChallenge')
     case 'totp_locked':

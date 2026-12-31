@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/momaek/tolato/server/internal/agent"
 	"github.com/momaek/tolato/server/internal/model"
+	"github.com/momaek/tolato/server/internal/store"
 )
 
 // TestChatWriteLoop_ExitsCleanlyOnChannelClose covers the original goroutine
@@ -210,4 +212,43 @@ func TestChatWriteLoop_SerializesConcurrentWrites(t *testing.T) {
 
 	close(eventCh)
 	writerWG.Wait()
+}
+
+func TestLLMConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		url, key string
+		want     bool
+	}{
+		{"https://llm.example/v1", "k", true},
+		{"https://llm.example", "k", true},
+		{"", "", false},
+		{"", "k", false},
+		{" / ", "k", false}, // nothing left of it for the client
+		{"https://llm.example/v1", "", false},
+		{"https://llm.example/v1", " ", false},
+	} {
+		if got := llmConfigured(model.LLMSettings{APIBaseURL: tc.url, APIKey: tc.key}); got != tc.want {
+			t.Errorf("url %q key %q: %v", tc.url, tc.key, got)
+		}
+	}
+}
+
+// With a key but no base URL the client library would go to its default host,
+// taking the node list along. The message must not even be saved.
+func TestChatRefusesWithoutLLM(t *testing.T) {
+	s := newSecretServer(t)
+	if err := store.SetSetting("llm.api_key", `"k"`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateConversation(&model.Conversation{ID: "c", UserID: "u-member"}); err != nil {
+		t.Fatal(err)
+	}
+	conn := s.signedInSocket("/ws/chat", s.token("u-member"))
+	got := s.say(conn, model.WSMessage{Type: model.WSTypeUserMessage, ConversationID: "c", Payload: map[string]string{"content": "hi"}})
+	if !strings.Contains(got, `"error"`) || !strings.Contains(got, errLLMNotConfigured) {
+		t.Errorf("got %s", got)
+	}
+	if msgs, err := store.ListMessagesByConversation("c", 0); err != nil || len(msgs) != 0 {
+		t.Errorf("%d messages saved, %v", len(msgs), err)
+	}
 }

@@ -84,66 +84,58 @@ func CurrentUser(deps *Deps) gin.HandlerFunc {
 }
 
 // ChangeOwnPassword handles PUT /api/auth/password — self-service, requires the
-// current password. Separate from the admin reset path, which does not.
+// current password and a second factor. Separate from the admin reset path,
+// which requires neither.
+//
+// It ends all of the user's sessions, on every device. The one asking gets a new
+// one in the answer.
 func ChangeOwnPassword(deps *Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req model.ChangePasswordRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, model.ErrorResponse{
-				Error:   "bad_request",
-				Message: "invalid request body",
-			})
+			badRequest(c, "invalid request body")
 			return
 		}
 
 		user, err := store.GetUserByID(middleware.CurrentUserID(c))
 		if err != nil {
-			c.JSON(http.StatusNotFound, model.ErrorResponse{
-				Error:   "not_found",
-				Message: "user not found",
-			})
+			notFound(c, "user not found")
 			return
 		}
 		if user.AuthSource != model.AuthSourceLocal {
-			c.JSON(http.StatusBadRequest, model.ErrorResponse{
-				Error:   "bad_request",
-				Message: "single sign-on accounts have no local password",
-			})
+			badRequest(c, "single sign-on accounts have no local password")
 			return
 		}
-		if !auth.CheckPassword(user.PasswordHash, req.CurrentPassword) {
-			// Not a 401, which the web UI takes to mean the session is gone.
-			c.JSON(http.StatusForbidden, model.ErrorResponse{
-				Error:   "wrong_password",
-				Message: "current password is incorrect",
-			})
-			return
-		}
+		// Before anything uses up the code.
 		if err := auth.ValidatePassword(req.NewPassword); err != nil {
-			c.JSON(http.StatusBadRequest, model.ErrorResponse{
-				Error:   "bad_request",
-				Message: "password must be at least 8 characters",
-			})
+			badRequest(c, "password must be at least 8 characters")
 			return
 		}
 
-		hash, err := auth.HashPassword(req.NewPassword)
+		attempt := signIn{event: model.EventPasswordChanged, method: model.MethodPassword, result: model.ResultSuccess, user: user}
+		if req.TOTPCode != "" {
+			attempt.method = auth.CodeMethod(req.TOTPCode)
+		}
+		// The entry for success commits with the change.
+		user, err = deps.TOTP.ChangePassword(user.ID, req.CurrentPassword, req.TOTPCode, req.NewPassword, signInEntry(c, attempt))
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, model.ErrorResponse{
-				Error:   "internal_error",
-				Message: "failed to hash password",
-			})
+			attempt.result, attempt.reason = model.ResultFailure, secondFactorReason(err, attempt.user)
+			auditSignIn(c, attempt)
+			secondFactorError(c, err)
 			return
 		}
-		if err := store.UpdateUser(user.ID, map[string]any{"password_hash": hash}); err != nil {
-			c.JSON(http.StatusInternalServerError, model.ErrorResponse{
-				Error:   "internal_error",
-				Message: "failed to update password",
-			})
-			return
-		}
+		deps.Sockets.Sweep()
 
-		c.JSON(http.StatusOK, gin.H{"message": "password updated"})
+		// Only a session that passed a second factor gets here, so this one is
+		// worth as much.
+		token, expiresAt, err := middleware.GenerateToken(user, middleware.AuthMethodTOTP)
+		if err != nil {
+			log.Printf("[auth] no new session for %s after a password change: %v", user.ID, err)
+			internalError(c, "password updated, please sign in again")
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, model.LoginResponse{Token: token, ExpiresAt: expiresAt, User: toUserItem(user)})
 	}
 }
 
